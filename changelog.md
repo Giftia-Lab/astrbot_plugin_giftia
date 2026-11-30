@@ -1,4 +1,4 @@
-## [v0.6.3] - 待定
+## [v0.6.3] - 2026-11-30
 
 ### Refactor
 - 移除对Astrbot的Tavily直接依赖，避免内置工具更新导致的额外维护，将Astrbot的网络搜索移植到[Giftia ExTool](https://github.com/Giftia-Lab/astrbot_plugin_giftia_extool)。
