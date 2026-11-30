@@ -1,3 +1,14 @@
+## [v0.6.3] - 2026-11-30
+
+### Refactor
+- 移除对Astrbot的Tavily直接依赖，避免内置工具更新导致的额外维护，将Astrbot的网络搜索移植到[Giftia ExTool](https://github.com/Giftia-Lab/astrbot_plugin_giftia_extool)。
+
+### Improvements
+- 优化转述提示词，在无法处理的违规图片下依然遵循输出规范。
+- 正式回复仅输出状态时不再重置活跃状态。
+- 群管相关工具提示词会在鉴权后注入，没有管理权限的群聊即便开启了工具也不会注入提示词。
+- 优化消息流程，消息草稿不会被新图片转述打断发送。
+
 ## [v0.6.2] - 2026-11-23
 
 ### Fixes

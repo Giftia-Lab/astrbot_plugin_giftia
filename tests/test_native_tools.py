@@ -9,12 +9,6 @@ from xml.etree.ElementTree import fromstring
 
 import pytest
 import pytest_asyncio
-from astrbot.api.star import Context
-from astrbot.core.agent.tool import ToolSet
-from astrbot.core.platform.sources.aiocqhttp.aiocqhttp_message_event import (
-    AiocqhttpMessageEvent,
-)
-
 from core.conversation.action_dispatcher import ActionDispatcher
 from core.handlers.commands import CommandHandler
 from core.llm.call_llm import CallLLM
@@ -30,6 +24,12 @@ from core.llm.prompt import build_reply_prompt
 from core.llm.xml_parse import XmlParse
 from core.utils.scheduler import Scheduler
 from core.utils.schemas import MessageData
+
+from astrbot.api.star import Context
+from astrbot.core.platform.sources.aiocqhttp.aiocqhttp_message_event import (
+    AiocqhttpMessageEvent,
+)
+from astrbot.core.provider.func_tool_manager import FunctionToolManager
 
 
 @pytest_asyncio.fixture
@@ -85,11 +85,8 @@ async def runtime(tmp_path, monkeypatch):
             DeleteScheduledTaskTool(plugin=plugin),
         ]
     }
-    context.get_llm_tool_manager = lambda: SimpleNamespace(
-        get_full_tool_set=lambda: ToolSet(tools=list(tools.values())),
-        get_func=tools.get,
-        is_builtin_tool=lambda _: False,
-    )
+    context.provider_manager = SimpleNamespace(llm_tools=FunctionToolManager())
+    context.add_llm_tools(*tools.values())
     context.tool_loop_agent = AsyncMock(
         return_value=SimpleNamespace(
             completion_text="<message>finished</message>",
@@ -498,10 +495,7 @@ async def test_all_function_tools_follow_the_selected_global_calling_mode(
 ):
     rt = runtime
     generic = SearchMemoryTool(plugin=rt.plugin, name="generic_tool")
-    rt.context.get_llm_tool_manager = lambda: SimpleNamespace(
-        get_full_tool_set=lambda: ToolSet(tools=[*rt.tools.values(), generic]),
-        is_builtin_tool=lambda _: False,
-    )
+    rt.context.add_llm_tools(generic)
     result = await rt.caller.call_llm_reply(
         rt.event,
         "group",
