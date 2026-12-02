@@ -902,6 +902,7 @@ class ChatManager:
                     previous_active_counter = self.plugin.active_reply_counters.get(
                         reply_key, 0
                     )
+                    review_scope = ExitStack()
                     try:
                         async with self.plugin.parse_locks[parse_key]:
                             if (
@@ -1096,6 +1097,19 @@ class ChatManager:
                                         bot_name, group_or_user_id
                                     )
                                 )
+                                formatter = getattr(
+                                    getattr(self.plugin, "message_parser", None),
+                                    "media_formatter",
+                                    None,
+                                )
+                                if formatter is not None:
+                                    # Let new messages be stored without holding the
+                                    # parse lock through image caption requests.
+                                    review_scope.enter_context(
+                                        formatter.defer_image_captions(
+                                            bot_name, group_or_user_id
+                                        )
+                                    )
                         blocked = [
                             item
                             for item in state.current
@@ -1196,6 +1210,7 @@ class ChatManager:
                             exc_info=True,
                         )
                     finally:
+                        review_scope.close()
                         state.current = []
                         inactive = (
                             self.plugin.active_reply_counters.get(reply_key, 0) <= 0
