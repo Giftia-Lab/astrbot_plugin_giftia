@@ -283,7 +283,7 @@ class SearchMemoryTool(FunctionTool):
 class CreateScheduledTaskTool(FunctionTool):
     plugin: Any = None
     name: str = "create_scheduled_task"
-    description: str = "在当前 Bot、当前会话创建定时提醒。时间或内容不明确时先向用户询问。必须读取返回的执行状态，成功后才能确认已设置；同一轮相同请求不会重复创建。"
+    description: str = "在当前会话创建定时提醒。时间或内容不明确时先向用户询问。必须读取返回的执行状态，成功后才能确认已设置；同一轮相同请求不会重复创建。"
     parameters: dict = field(
         default_factory=lambda: {
             "type": "object",
@@ -406,7 +406,7 @@ class CreateScheduledTaskTool(FunctionTool):
 class ListScheduledTasksTool(FunctionTool):
     plugin: Any = None
     name: str = "list_scheduled_tasks"
-    description: str = "查看当前 Bot、当前会话的定时提醒，取得真实任务 ID、创建者、时间和内容；删除或调整任务前可先查询。"
+    description: str = "查看当前会话的定时提醒，取得真实任务 ID、创建者、时间和内容；删除或调整任务前可先查询。"
     parameters: dict = field(
         default_factory=lambda: {"type": "object", "properties": {}, "required": []}
     )
@@ -454,7 +454,7 @@ class ListScheduledTasksTool(FunctionTool):
 class DeleteScheduledTaskTool(FunctionTool):
     plugin: Any = None
     name: str = "delete_scheduled_task"
-    description: str = "删除当前 Bot、当前会话中的定时提醒。task_id 必须使用查询返回的真实 ID；不能删除其他会话或系统任务。读取返回结果后再确认删除。"
+    description: str = "删除当前会话中的定时提醒。task_id 必须使用查询返回的真实 ID；不能删除其他会话或系统任务。读取返回结果后再确认删除。"
     parameters: dict = field(
         default_factory=lambda: {
             "type": "object",
@@ -486,7 +486,7 @@ class DeleteScheduledTaskTool(FunctionTool):
             if task_id not in {
                 job.id for job in _session_reminders(self.plugin, state)
             }:
-                raise ValueError("未找到属于当前 Bot、当前会话的提醒任务")
+                raise ValueError("未找到属于当前会话的提醒任务")
             message = self.plugin.task_manager.remove_job(task_id)
             if self.plugin.task_manager.scheduler.get_job(task_id) is not None:
                 raise ValueError(message or "任务删除失败")
