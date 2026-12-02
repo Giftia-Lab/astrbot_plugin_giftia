@@ -10,6 +10,7 @@ from xml.etree.ElementTree import Element, SubElement, fromstring, indent, tostr
 
 from astrbot.api import logger
 
+from ..conversation.context_window import session_idle_seconds
 from ..llm.json_parse import parse_markdown_json
 from ..llm.preset_prompts import DEFAULT_MEMORY_NOVELTY_PROMPT
 from ..llm.prompt import (
@@ -450,6 +451,7 @@ class MemoryMaintenanceMixin:
         )
         if self.maintenance_lock.locked():
             return
+        idle_seconds = session_idle_seconds(self.plugin)
         task = asyncio.current_task()
         self.maintenance_tasks.add(task)
         try:
@@ -511,7 +513,7 @@ class MemoryMaintenanceMixin:
                             - datetime.fromisoformat(
                                 recent[-1].time.replace("Z", "+00:00")
                             ).timestamp()
-                            >= 300
+                            >= idle_seconds
                         ):
                             # Close before summarizing so provider failures cannot
                             # preserve a stale period or its reply-analysis counter.

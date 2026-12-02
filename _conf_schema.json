@@ -16,6 +16,12 @@
                 "default": 200,
                 "hint": "持续活跃时上下文自动增长至此上限，然后保留最近的这些消息滑动。记忆整理和好感度维护共用此条数上限，不再额外按字符数切批。"
             },
+            "session_idle_minutes": {
+                "description": "会话静默时间（分钟）",
+                "type": "int",
+                "default": 5,
+                "hint": "期间没有新消息会自动静默并开始总结，推荐 5 分钟以上。"
+            },
             "block_command_messages": {
                 "description": "指令消息入库屏蔽",
                 "type": "bool",

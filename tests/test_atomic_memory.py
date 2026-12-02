@@ -13,6 +13,7 @@ from core.database.database import Database
 from core.database.schema import initialize_database
 from core.llm.prompt import build_reply_prompt
 from core.memory.passive_memory import PassiveMemoryManager
+from core.utils.scheduler import Scheduler
 from core.utils.schemas import MediaCaption, MessageData, Status
 
 
@@ -1072,12 +1073,19 @@ async def test_periodic_tick_closes_quiet_window_without_pending_memory(runtime)
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("quiet_seconds", [299, 300])
+@pytest.mark.parametrize(
+    "minutes,quiet_seconds,expired",
+    [(None, 299, False), (None, 300, True), (2, 119, False), (2, 120, True), (10, 300, False)],
+)
 async def test_periodic_tick_uses_latest_message_for_activity_timeout(
-    runtime, monkeypatch, quiet_seconds
+    runtime, monkeypatch, minutes, quiet_seconds, expired
 ):
+    if minutes is not None:
+        runtime.plugin.conf["msg_history"] = {"session_idle_minutes": minutes}
     pending = await message(runtime, "已见待归纳的旧消息")
     latest = await message(runtime, "最新但未见的消息", day=11, observed=False)
+    windows = runtime.plugin.context_windows = ContextWindows(runtime.plugin)
+    windows.select("bot", "group", [pending, latest])
     clock = Mock(wraps=datetime)
     clock.now.return_value = datetime.fromisoformat(latest.time) + timedelta(
         seconds=quiet_seconds
@@ -1090,12 +1098,60 @@ async def test_periodic_tick_uses_latest_message_for_activity_timeout(
 
     await runtime.manager.maintain_memories()
 
-    expired = quiet_seconds >= 300
+    assert (("bot", "group") in windows.windows) == (not expired)
     assert runtime.plugin.active_reply_counters["bot:group"] == (0 if expired else 10)
     assert (await runtime.db.get_bot_status("group", "bot")).state == "聊天中"
     assert await runtime.db.chat_history_repo.get_pending_memory_stats(
         "bot", "group"
     ) == ((0, 0, 0) if expired else (pending.db_id, pending.db_id, 1))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("minutes", [None, 2, 75])
+async def test_periodic_maintenance_replaces_old_schedule(runtime, monkeypatch, minutes):
+    if minutes is not None:
+        runtime.plugin.conf["msg_history"] = {"session_idle_minutes": minutes}
+    monkeypatch.setattr("core.utils.scheduler.GLOBAL_FUNC_MAP", {})
+    scheduler = runtime.plugin.task_manager = Scheduler()
+    scheduler.start()
+    try:
+        scheduler.register_func("memory_maintenance", runtime.manager.maintain_memories)
+        scheduler.add_job("system_memory_maintenance", "memory_maintenance", "*/5 * * * *")
+        runtime.manager.register_jobs()
+
+        [job] = scheduler.scheduler.get_jobs()
+        assert job.id == "system_memory_maintenance"
+        assert job.trigger.interval == timedelta(minutes=minutes or 5)
+    finally:
+        scheduler.shutdown()
+        await asyncio.sleep(0)
+
+
+@pytest.mark.parametrize("quiet_seconds,expired", [(119, False), (120, True)])
+@pytest.mark.parametrize("incoming_message", [False, True])
+def test_context_window_uses_configured_idle_timeout(
+    monkeypatch, quiet_seconds, expired, incoming_message
+):
+    clock = Mock(return_value=1000.0)
+    monkeypatch.setattr(
+        "core.conversation.context_window.time", SimpleNamespace(monotonic=clock)
+    )
+    plugin = SimpleNamespace(
+        conf={"msg_history": {"session_idle_minutes": 2}},
+        min_msg_number=1,
+        active_reply_counters={"bot:group": 10},
+    )
+    windows = ContextWindows(plugin)
+    first, latest = MessageData(message_id="first"), MessageData(message_id="latest")
+    windows.select("bot", "group", [first])
+    clock.return_value += quiet_seconds
+
+    if incoming_message:
+        assert windows.note_message("bot", "group") == expired
+        assert plugin.active_reply_counters["bot:group"] == (0 if expired else 10)
+    else:
+        selected = windows.select("bot", "group", [first, latest])
+        assert selected == ([latest] if expired else [first, latest])
 
 
 @pytest.mark.asyncio
