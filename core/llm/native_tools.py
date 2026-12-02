@@ -283,7 +283,7 @@ class SearchMemoryTool(FunctionTool):
 class CreateScheduledTaskTool(FunctionTool):
     plugin: Any = None
     name: str = "create_scheduled_task"
-    description: str = "在当前会话创建定时提醒。时间或内容不明确时先向用户询问。必须读取返回的执行状态，成功后才能确认已设置；同一轮相同请求不会重复创建。"
+    description: str = "在当前会话创建定时提醒。时间或内容不明确时先向用户询问。"
     parameters: dict = field(
         default_factory=lambda: {
             "type": "object",
