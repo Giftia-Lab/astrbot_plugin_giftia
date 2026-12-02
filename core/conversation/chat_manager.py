@@ -1023,19 +1023,30 @@ class ChatManager:
                             bot_name, group_or_user_id, state.current, "processing"
                         )
                         state.last_started = time.monotonic()
-                        batch_ids = {
-                            item.message.message_id
-                            for item in [*state.current, *blocked]
+                        pending_messages = [item.message for item in state.current]
+                        pending_ids = {msg.message_id for msg in pending_messages}
+                        excluded_from_history = pending_ids | {
+                            item.message.message_id for item in blocked
                         }
                         self.plugin.context_windows.select(
                             bot_name,
                             group_or_user_id,
                             recent,
-                            [item.message for item in state.current],
+                            pending_messages,
                         )
                         history = [
-                            msg for msg in recent if msg.message_id not in batch_ids
+                            msg
+                            for msg in recent
+                            if msg.message_id not in excluded_from_history
                         ][-12:]
+                        history_entries = {id(msg) for msg in history}
+                        # Keep target positions in the snapshot for equal or missing times.
+                        decision_snapshot = [
+                            msg
+                            for msg in recent
+                            if msg.message_id in pending_ids
+                            or id(msg) in history_entries
+                        ]
                         timing = ReplyTiming()
                         (
                             should_reply,
@@ -1049,8 +1060,8 @@ class ChatManager:
                                 "nickname", bot_name
                             ),
                             group_or_user_id=group_or_user_id,
-                            pending_messages=[item.message for item in state.current],
-                            recent_messages=history,
+                            pending_messages=pending_messages,
+                            recent_messages=decision_snapshot,
                             force_reply=any(item.force_reply for item in state.current),
                             review_context=review_context,
                             timing=timing,

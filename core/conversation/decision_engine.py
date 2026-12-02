@@ -5,7 +5,7 @@ from astrbot.api import logger
 from astrbot.api.event import AstrMessageEvent
 from astrbot.api.message_components import At
 
-from ..llm.prompt import build_decision_prompt
+from ..llm.prompt import build_decision_prompt, prepare_reply_message_context
 from ..utils.reply_timing import ReplyTiming, collect_recall_timing
 from ..utils.schemas import MessageData
 from .media_captioner import MediaCaptioner
@@ -277,7 +277,7 @@ class DecisionEngine:
             nickname: Bot display name.
             group_or_user_id: Stored conversation identifier.
             pending_messages: Every message being decided in this round.
-            recent_messages: Frozen history, excluding messages queued for later.
+            recent_messages: Frozen snapshot with context and available target positions.
             force_reply: Whether a batch member requests a direct reply.
             review_context: Deferred new messages relevant to a rejected draft.
             timing: Optional timing for this batch's decision and reply.
@@ -347,12 +347,16 @@ class DecisionEngine:
                     "user_relation": user_relation,
                 }
             )
+        history, timeline = prepare_reply_message_context(
+            recent_messages, pending_messages
+        )
+        context_messages = [*history, *timeline]
         active_user_briefs = await self.plugin.data_cache.build_active_user_briefs(
             bot_name=bot_name,
             group_or_user_id=group_or_user_id,
             recent_messages=[
                 msg
-                for msg in [*recent_messages, *pending_messages]
+                for msg in context_messages
                 if str(msg.user_id) not in decision_users
                 and not msg.is_recalled
                 and msg.role == "message"
@@ -367,15 +371,9 @@ class DecisionEngine:
             memos = await self.plugin.memos.list_active(bot_name, group_or_user_id)
             memo_limit = self.plugin.memos.limit
 
-        # 读取已有缓存的媒体转述（仅读缓存，非阻塞），用于轻量内联
-        all_for_caption = []
-        if recent_messages:
-            all_for_caption.extend(recent_messages)
-        all_for_caption.extend(pending_messages)
-
         media_captions = await self.media_captioner.get_cached_media_captions(
             bot_name=bot_name,
-            recent_messages=all_for_caption,
+            recent_messages=context_messages,
         )
 
         group_data = await self.plugin.data_cache.get_group_prompt_data(bot_name, event)
@@ -428,7 +426,7 @@ class DecisionEngine:
                 bot_name,
                 group_or_user_id,
                 event.get_self_id(),
-                [*recent_messages, *pending_messages],
+                context_messages,
             )
         result = await self.plugin.call_llm.call_llm_decision(
             provider_ids=provider_ids,

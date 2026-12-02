@@ -97,12 +97,9 @@ def build_decision_prompt(
     slang_entries: list[dict] | None = None,
     user_profiles: list[dict] | None = None,
 ) -> str:
-    pending_ids = {msg.message_id for msg in pending_messages if msg.message_id}
-    recent_messages = [
-        msg
-        for msg in recent_messages
-        if not msg.message_id or msg.message_id not in pending_ids
-    ]
+    pending_keys = {msg.message_id or id(msg) for msg in pending_messages}
+    history, timeline = prepare_reply_message_context(recent_messages, pending_messages)
+    all_messages = [*history, *timeline]
     current_message = next(
         (msg for msg in reversed(pending_messages) if str(msg.user_id) == str(user_id)),
         None,
@@ -111,8 +108,8 @@ def build_decision_prompt(
     curr_nickname = ""
     if current_message and str(current_message.user_id) == str(user_id):
         curr_nickname = current_message.nickname
-    elif recent_messages:
-        for msg in reversed(recent_messages):
+    else:
+        for msg in reversed(all_messages):
             if str(msg.user_id) == str(user_id) and msg.nickname:
                 curr_nickname = msg.nickname
                 break
@@ -133,12 +130,6 @@ def build_decision_prompt(
         if str(brief.get("user_id")) not in profile_ids
     ]
 
-    # 合并近期消息与当前消息进行统一的频次与内联处理
-    all_messages = []
-    if recent_messages:
-        all_messages.extend(recent_messages)
-    all_messages.extend(pending_messages)
-
     processed_messages, _ = process_media_captions_for_prompt(
         messages=all_messages,
         media_captions=media_captions or [],
@@ -157,11 +148,8 @@ def build_decision_prompt(
         active_user_briefs=[*active_user_briefs, *profile_call_names],
     )
 
-    # 拆分回 recent_messages 和 current_message
-    copied_recent = (
-        processed_messages[: len(recent_messages)] if recent_messages else []
-    )
-    copied_pending = processed_messages[len(recent_messages) :]
+    copied_recent = processed_messages[: len(history)]
+    copied_timeline = processed_messages[len(history) :]
 
     user_prompt = []
     # Keep session data and manually maintained rules in the stable prefix.
@@ -176,11 +164,7 @@ def build_decision_prompt(
     active_user_briefs_block = build_active_user_briefs(active_user_briefs)
     if active_user_briefs_block:
         user_prompt.append(active_user_briefs_block)
-    decision_messages = []
-    if copied_recent:
-        decision_messages.extend(copied_recent)
-    decision_messages.extend(copied_pending)
-    forwarded_messages_block = build_forwarded_messages_block(decision_messages)
+    forwarded_messages_block = build_forwarded_messages_block(processed_messages)
     if forwarded_messages_block:
         user_prompt.append(forwarded_messages_block)
     # 近期消息
@@ -227,12 +211,15 @@ def build_decision_prompt(
     )
     if slang_block:
         user_prompt.append(slang_block)
-    if copied_pending:
+    if copied_timeline:
         pending_text = "\n".join(
             parse_message_to_str(
-                msg, truncate_limit=message_truncate_limit, include_thought=True
+                msg,
+                truncate_limit=message_truncate_limit,
+                include_thought=True,
+                pending=(original.message_id or id(original)) in pending_keys,
             )
-            for msg in copied_pending
+            for original, msg in zip(timeline, copied_timeline)
         )
         user_prompt.append(f"<pending_messages>\n{pending_text}\n</pending_messages>")
     # 当前时间戳置底，避免破坏前缀缓存
@@ -349,14 +336,14 @@ def prepare_reply_message_context(
     recent_messages: list[MessageData],
     reply_messages: list[MessageData],
 ) -> tuple[list[MessageData], list[MessageData]]:
-    """Align reply context without changing the frozen processing targets.
+    """Align conversation context around the first frozen target.
 
     Args:
-        recent_messages: Session history from the reply's snapshot.
-        reply_messages: Frozen batch selected for this reply.
+        recent_messages: Stored session snapshot, which may include targets.
+        reply_messages: Frozen target messages for the current batch.
 
     Returns:
-        History before the first target and the remaining reply timeline.
+        History before the first target and the remaining timeline.
     """
     if not reply_messages:
         return recent_messages, []
@@ -776,7 +763,11 @@ def truncate_message_content(content: str | None, limit: int = 500) -> str:
 
 
 def parse_message_to_str(
-    message: MessageData, truncate_limit: int = 500, *, include_thought: bool = False
+    message: MessageData,
+    truncate_limit: int = 500,
+    *,
+    include_thought: bool = False,
+    pending: bool = False,
 ) -> str:
     """Render one message, optionally with its local conversation annotation.
 
@@ -784,6 +775,7 @@ def parse_message_to_str(
         message: Original timeline entry.
         truncate_limit: Character budget for its content.
         include_thought: Include private annotations in the owning conversation.
+        pending: Mark a message selected for the current decision batch.
 
     Returns:
         XML for the message and any visible thought.
@@ -806,6 +798,8 @@ def parse_message_to_str(
             if prop == "time":
                 value = format_time_to_hhmmss(value)
             props += f" {prop}={quoteattr(str(value))}"
+    if pending:
+        props += ' pending="true"'
     truncated_content = truncate_message_content(message.content, limit=truncate_limit)
     text = f"<message{props}>{truncated_content}</message>"
     if include_thought and message.pinned_thought and not message.is_recalled:

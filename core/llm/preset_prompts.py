@@ -627,9 +627,10 @@ def get_decision_rules(
     )
     tag_attr = ' meme_tags="string"' if use_meme_manager else ""
     return f"""## 批量消息决策
-- `<pending_messages>` 是本轮待处理消息，可能来自多人；结合 `<recent_messages>` 判断是否需要参与其中的话题。
+- `<recent_messages>` 是本轮最早待处理消息之前的历史。`<pending_messages>` 从该消息开始按时间顺序展示对话。带有 `pending="true"` 的消息是本轮判断目标，其余消息和操作记录提供上下文。
+- 结合发言者和消息顺序，检查自己的发言是否已回答关键问题。
+- 关键问题已经答复，待处理消息只是表情、简短确认或缺乏明确含义的补充时，通常判定 `reply="false"`。有新的请求、关键信息或仍待回答的问题时，结合语境判断。
 - 对整批输出一次决策，允许只回应部分话题，也允许整体不回复；不要求逐条作答。
-- 历史消息只提供背景。特别注意自身刚刚的发言是否已覆盖待处理内容，避免重复回复。
 - 每条消息的 user_id 标识实际发言人，单个用户画像不代表整批消息的所有者。
 
 {relation_score_guide.strip() or RELATION_SCORE_GUIDE}

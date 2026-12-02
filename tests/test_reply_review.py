@@ -639,7 +639,8 @@ async def test_small_reply_window_keeps_twelve_decision_history_messages(runtime
     await runtime.drain()
     decision = runtime.manager.decision_engine.evaluate_decision.call_args.kwargs
     assert [msg.message_id for msg in decision["recent_messages"]] == [
-        f"history-{index}" for index in range(18, 30)
+        *(f"history-{index}" for index in range(18, 30)),
+        "wake",
     ]
     prompt = runtime.plugin.call_llm.call_llm_reply.call_args.kwargs["user_prompt"]
     root = fromstring(f"<context>{prompt}</context>")
@@ -694,7 +695,8 @@ async def test_large_backlog_preserves_decision_history_and_all_bounded_reply_ta
     await runtime.drain()
     decisions = runtime.manager.decision_engine.evaluate_decision.call_args_list
     assert [msg.message_id for msg in decisions[0].kwargs["recent_messages"]] == [
-        f"history-{index}" for index in range(18, 30)
+        *(f"history-{index}" for index in range(18, 30)),
+        *(f"queued-{index}" for index in range(5)),
     ]
     targets = []
     for call in runtime.plugin.call_llm.call_llm_reply.call_args_list:

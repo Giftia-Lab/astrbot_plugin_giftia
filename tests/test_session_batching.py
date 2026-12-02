@@ -235,9 +235,7 @@ async def test_reply_absorbs_decision_arrivals_but_not_reply_arrivals(runtime):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("message_time", ["2026-10-18T10:01:41", ""])
-async def test_only_reply_prompt_orders_arrivals_before_previous_reply(
-    runtime, message_time
-):
+async def test_batch_prompts_order_arrivals_before_previous_reply(runtime, message_time):
     started, release = asyncio.Event(), asyncio.Event()
     decision_prompts, reply_prompts = [], []
 
@@ -267,30 +265,38 @@ async def test_only_reply_prompt_orders_arrivals_before_previous_reply(
             await asyncio.wait_for(release.wait(), 2)
             runtime.histories["group"].append(
                 MessageData(
-                    message_id="R", user_id="self", time=message_time, content="sent"
+                    message_id="R",
+                    user_id="self",
+                    time=message_time,
+                    content="八点开始。",
                 )
             )
         yield XmlLlmResult()
 
     runtime.manager.decision_engine.evaluate_decision.side_effect = decide
     runtime.manager.reply_pipeline.dispatch_llm_reply_loop = reply
-    await runtime.send("A")
+    await runtime.send("A", text="几点开始？")
     runtime.histories["group"][-1].time = message_time
     await asyncio.wait_for(started.wait(), 2)
-    await runtime.send("B")
+    await runtime.send("B", text="[图片:0123456789abcdef]")
     runtime.histories["group"][-1].time = message_time
     release.set()
     await runtime.drain()
 
-    for prompt, tag, history_ids, current_ids in (
-        (decision_prompts[1], "pending_messages", ["A", "R"], ["B"]),
-        (reply_prompts[1], "reply_messages", ["A"], ["B", "R"]),
+    for prompt, tag in (
+        (decision_prompts[1], "pending_messages"),
+        (reply_prompts[1], "reply_messages"),
     ):
         root = fromstring("<context>" + prompt + "</context>")
-        assert [
-            msg.get("message_id") for msg in root.find("recent_messages")
-        ] == history_ids
-        assert [msg.get("message_id") for msg in root.find(tag)] == current_ids
+        assert [msg.get("message_id") for msg in root.find("recent_messages")] == ["A"]
+        image, answer = root.findall(f"{tag}/message")
+        assert image.get("message_id") == "B"
+        assert image.text == "[图片:0123456789abcdef]"
+        assert answer.get("message_id") == "R"
+        assert answer.get("user_id") == "self"
+        assert answer.text == "八点开始。"
+        assert image.get("pending") == ("true" if tag == "pending_messages" else None)
+        assert answer.get("pending") is None
     assert runtime.outcomes == {("group", "A"): "handled", ("group", "B"): "handled"}
 
 
@@ -1005,10 +1011,10 @@ async def test_large_batches_keep_unseen_messages_for_later(runtime):
         messages[50:100],
         messages[100:],
     ]
-    assert not calls[0].kwargs["recent_messages"]
-    assert [m.message_id for m in calls[1].kwargs["recent_messages"]] == messages[38:50]
-    assert [m.message_id for m in calls[2].kwargs["recent_messages"]] == messages[
-        88:100
+    assert [[m.message_id for m in c.kwargs["recent_messages"]] for c in calls] == [
+        messages[:50],
+        messages[38:100],
+        messages[88:],
     ]
     assert len(runtime.outcomes) == 101
     assert set(runtime.outcomes.values()) == {"handled"}
@@ -1110,7 +1116,7 @@ def test_batch_prompt_deduplicates_history_and_retains_all_senders(decision):
 
 @pytest.mark.parametrize("decision", [True, False])
 @pytest.mark.parametrize("cached_pending", [True, False])
-def test_only_reply_prompt_interleaves_later_context_after_first_pending(
+def test_batch_prompt_interleaves_later_context_after_first_pending(
     decision, cached_pending
 ):
     history = MessageData(message_id="H", time="2026-10-18T10:01:22")
@@ -1118,7 +1124,7 @@ def test_only_reply_prompt_interleaves_later_context_after_first_pending(
         message_id="A", time="2026-10-18T10:01:41", user_id="one", content="first"
     )
     b = MessageData(
-        message_id="B", time="2026-10-18T10:01:44", user_id="two", content="second"
+        message_id="B", time="2026-10-18T10:02:02", user_id="two", content="second"
     )
     own = MessageData(
         message_id="R", time="2026-10-18T10:02:00", user_id="self", content="sent"
@@ -1142,14 +1148,14 @@ def test_only_reply_prompt_interleaves_later_context_after_first_pending(
         tag = "reply_messages"
 
     root = fromstring("<context>" + prompt + "</context>")
-    assert [msg.get("message_id") for msg in root.find("recent_messages")] == (
-        ["H", "R", None] if decision else ["H"]
+    assert [msg.get("message_id") for msg in root.find("recent_messages")] == ["H"]
+    assert [msg.get("message_id") for msg in root.find(tag)] == ["A", "R", None, "B"]
+    assert [msg.get("message_id") for msg in root.findall(f"{tag}/message[@pending='true']")] == (
+        ["A", "B"] if decision else []
     )
-    assert [msg.get("message_id") for msg in root.find(tag)] == (
-        ["A", "B"] if decision else ["A", "B", "R", None]
-    )
-    log_tag = "recent_messages" if decision else tag
-    assert root.find(f"{log_tag}/operation_log").text.strip() == "tool completed"
+    operation = root.find(f"{tag}/operation_log")
+    assert operation.text.strip() == "tool completed"
+    assert operation.get("pending") is None
     assert [msg.message_id for msg in recent] == (
         ["H", "A", "B", "R", ""] if cached_pending else ["H", "R", ""]
     )
@@ -1181,19 +1187,15 @@ def test_batch_prompt_preserves_snapshot_order_and_current_copies_at_ties(
         tag = "reply_messages"
 
     root = fromstring("<context>" + prompt + "</context>")
-    assert [msg.get("message_id") for msg in root.find("recent_messages")] == (
-        ["H", "R"] if decision else ["H"]
-    )
-    assert [msg.get("message_id") for msg in root.find(tag)] == (
-        ["A"] if decision else ["A", "R"]
-    )
+    assert [msg.get("message_id") for msg in root.find("recent_messages")] == ["H"]
+    assert [msg.get("message_id") for msg in root.find(tag)] == ["A", "R"]
     assert root.find(f"{tag}/message").text == "updated"
     assert stale.content == "stale"
     assert prompt.count('message_id="A"') == 1
 
 
 @pytest.mark.parametrize("decision", [True, False])
-def test_only_reply_prompt_orders_full_dates_and_timezone_offsets(decision):
+def test_batch_prompt_orders_full_dates_and_timezone_offsets(decision):
     history = MessageData(message_id="H", time="2026-10-17T15:59:59+00:00")
     a = MessageData(message_id="A", time="2026-10-17T23:59:59.500+08:00")
     own = MessageData(message_id="R", time="2026-10-18T00:00:00+08:00")
@@ -1212,12 +1214,8 @@ def test_only_reply_prompt_orders_full_dates_and_timezone_offsets(decision):
         tag = "reply_messages"
 
     root = fromstring("<context>" + prompt + "</context>")
-    assert [msg.get("message_id") for msg in root.find("recent_messages")] == (
-        ["H", "R"] if decision else ["H"]
-    )
-    assert [msg.get("message_id") for msg in root.find(tag)] == (
-        ["B", "A"] if decision else ["A", "R", "B"]
-    )
+    assert [msg.get("message_id") for msg in root.find("recent_messages")] == ["H"]
+    assert [msg.get("message_id") for msg in root.find(tag)] == ["A", "R", "B"]
 
 
 @pytest.mark.parametrize("decision", [True, False])
