@@ -35,6 +35,7 @@ INTERACTIVE_FEATURES_METADATA = [
     },
     {"key": FeatureKey.STICKER, "label": "表情包发送与收集", "note": ""},
     {"key": FeatureKey.SET_CALL_NAME, "label": "设置/修改用户称呼", "note": ""},
+    {"key": FeatureKey.USER_PREFERENCE, "label": "交流偏好", "note": ""},
     {
         "key": FeatureKey.SET_AVATAR,
         "label": "记录头像描述",

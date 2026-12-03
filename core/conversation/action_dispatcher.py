@@ -901,6 +901,38 @@ class ActionDispatcher:
             group_or_user_id=group_or_user_id,
             llm_result=llm_result,
         )
+        for operation in llm_result.user_preference_actions:
+            action, user_id = operation["action"], operation["user_id"]
+            tag = f"<user_preference action={quoteattr(action)} user_id={quoteattr(user_id)}"
+            try:
+                if not self._interactive_feature_enabled(
+                    FeatureKey.USER_PREFERENCE, bot_conf
+                ):
+                    raise ValueError("交流偏好互动功能未启用")
+                if (
+                    not user_id
+                    or user_id == str(event.get_self_id())
+                    or (user_id not in llm_result.tool_context.get("user_ids", ()))
+                ):
+                    raise ValueError("user_id 必须是本轮发言者的账号")
+                await self.plugin.db.write_user_preference(
+                    bot_name, group_or_user_id, **operation
+                )
+                self.plugin.data_cache.invalidate_user_profile(bot_name, user_id)
+            except ValueError as error:
+                log = f"{tag} result='failed' reason={quoteattr(str(error))}/>"
+                llm_result.xml_tool_results.append(
+                    {"name": "user_preference", "results": log}
+                )
+            except Exception:
+                logger.exception(
+                    "[Giftia] Failed to save interaction preference for %s", user_id
+                )
+                log = f"{tag} result='failed' reason='保存交流偏好失败'/>"
+            else:
+                log = f"{tag} result='success'/>"
+            common_logs.append(log)
+
         set_status_logs = await self._dispatch_set_status_actions(
             event=event,
             bot_name=bot_name,

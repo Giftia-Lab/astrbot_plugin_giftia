@@ -549,7 +549,9 @@ def build_reply_prompt(
 
     # 4. 即时刺激与心境生成区（高权重近因区，为生成提供直接依据，变动置底保护上方缓存）
     for profile in user_profiles:
-        user_profile_block = build_user_profile_block(**profile)
+        user_profile_block = build_user_profile_block(
+            **profile, include_interaction_preference=True
+        )
         if user_profile_block:
             user_prompt.append(user_profile_block)
     memo_block = build_memo_block(memos, memo_limit)
@@ -1118,6 +1120,8 @@ def build_user_profile_block(
     relation_changes: list[dict] | None = None,
     relation_score: dict[str, int | float] | None = None,
     common_groups: list[dict] | None = None,
+    *,
+    include_interaction_preference: bool = False,
 ) -> str:
     parts = []
     if user_id:
@@ -1134,6 +1138,10 @@ def build_user_profile_block(
                 structured_lines.append(f"{label}：{value}")
         if structured_lines:
             parts.append("\n".join(structured_lines))
+        if include_interaction_preference:
+            preference = str(user_profile.get("interaction_preference") or "").strip()
+            if preference:
+                parts.append(f"交流偏好：{escape(preference)}")
     elif user_profile:
         profile_text = normalize_profile_text(user_profile)
         if profile_text:

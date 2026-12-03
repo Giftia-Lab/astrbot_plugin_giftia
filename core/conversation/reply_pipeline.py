@@ -62,6 +62,7 @@ class ReplyPipeline:
             "slang_actions",
             "tts_segments",
             "set_call_names",
+            "user_preference_actions",
             "set_avatars",
             "set_custom_status",
         )

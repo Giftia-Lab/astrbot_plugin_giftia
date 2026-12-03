@@ -4,7 +4,7 @@ from ..tts.constants import (
     MINIMAX_TONE_TAGS,
     SUPPORTED_PROVIDER_TYPES,
 )
-from ..utils.schemas import FeatureKey
+from ..utils.schemas import USER_PREFERENCE_MAX_LENGTH, FeatureKey
 
 RELATION_SCORE_GUIDE = (
     "好感度评级与互动范围：\n"
@@ -262,6 +262,16 @@ def build_xml_instructions(
     if is_enabled(FeatureKey.SET_CALL_NAME):
         interactive_lines.append(
             '- **设置/修改用户称呼**: `<set_call_name user_id="目标用户ID" name="新称呼"/>`。为指定用户设置特定称呼；必须显式填入 `user_id`（目标用户的数字 ID），`name` 留空表示清空称呼。'
+        )
+
+    if is_enabled(FeatureKey.USER_PREFERENCE):
+        interactive_lines.append(
+            "- **交流偏好**。仅为本轮明确表达自己偏好或交流边界的发言者写入，"
+            "只保留会影响后续回应方式的信息，用简洁的纯文本记录。\n"
+            '  * `<user_preference action="add" user_id="用户ID">她听不懂日语，需要用中文和她交流</user_preference>` 在现有段落末尾追加内容。\n'
+            '  * `<user_preference action="update" user_id="用户ID">完整偏好</user_preference>` 覆写整段。'
+            '修订时把仍适用的内容一起写回。\n'
+            f"  * 以写入后的整段为准，最多 {USER_PREFERENCE_MAX_LENGTH} 字。可用 update 合并精简。"
         )
 
     if is_enabled(FeatureKey.SET_AVATAR):

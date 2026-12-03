@@ -128,6 +128,7 @@ TABLE_DEFINITIONS = (
         agreements TEXT,
         extra TEXT,
         avatar_description TEXT,
+        interaction_preference TEXT NOT NULL DEFAULT '',
         base_relation INTEGER NOT NULL DEFAULT 0,
         title TEXT,
         attitude_evaluated_change_id INTEGER NOT NULL DEFAULT 0,
