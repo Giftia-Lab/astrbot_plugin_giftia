@@ -59,7 +59,6 @@ class ReplyPipeline:
             "add_stickers",
             "send_stickers",
             "memo_actions",
-            "slang_actions",
             "tts_segments",
             "set_call_names",
             "user_preference_actions",
@@ -622,9 +621,6 @@ class ReplyPipeline:
             bot_sticker=bot_sticker_cache,
             message_truncate_limit=getattr(
                 self.plugin, "reply_message_truncate_limit", 1500
-            ),
-            slang_entries=await self.plugin.db.slang_repo.get_entries(
-                bot_name, group_or_user_id
             ),
         )
         logger.debug(f"[Giftia] 触发正式回复,构造回复提示词：{user_prompt}")

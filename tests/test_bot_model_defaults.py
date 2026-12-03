@@ -138,6 +138,21 @@ def test_model_switches_are_removed_on_load_and_save(tmp_path, legacy_enabled):
     assert saved["enabled"] is False
 
 
+def test_retired_slang_feature_is_removed_on_load_and_save(tmp_path):
+    manager = BotConfigManager.__new__(BotConfigManager)
+    manager.config_file = tmp_path / "bots_config.json"
+    manager.config_file.write_text(
+        json.dumps([{"name": "bot", "enabled_interactive_features": ["slang", "memo"]}])
+    )
+
+    loaded = manager.load_bots()
+    assert loaded[0]["enabled_interactive_features"] == ["memo"]
+    assert manager.save_bots(loaded)
+    assert json.loads(manager.config_file.read_text())[0]["enabled_interactive_features"] == [
+        "memo"
+    ]
+
+
 @pytest.fixture
 def runtime():
     plugin = SimpleNamespace(
@@ -149,7 +164,6 @@ def runtime():
         tools_config={},
         db=SimpleNamespace(
             update_message_decision=AsyncMock(),
-            slang_repo=SimpleNamespace(get_entries=AsyncMock(return_value=[])),
         ),
         data_cache=SimpleNamespace(
             is_bot_muted=Mock(return_value=False),

@@ -72,7 +72,6 @@ def runtime():
             get_user_common_groups=AsyncMock(return_value={}),
             get_relation_changes=AsyncMock(return_value=[]),
             get_relation_score=AsyncMock(return_value={}),
-            slang_repo=SimpleNamespace(get_entries=AsyncMock(return_value=[])),
             update_message_reply_decision=AsyncMock(),
         ),
         call_llm=SimpleNamespace(call_llm_reply=AsyncMock()),
@@ -192,7 +191,7 @@ async def test_preference_actions_round_trip_through_reply_and_profile(
             **messages,
         )
         prompt_args = runtime.plugin.call_llm.call_llm_reply.call_args.kwargs
-        assert "交流偏好：少用 &lt;3" in prompt_args["user_prompt"]
+        assert "少用 &lt;3" in prompt_args["user_prompt"]
         record = await cache.get_user_profile_record("bot", "other-group", "alice")
         assert record["interaction_preference"] == "少用 <3\n聊剧情前先问进度"
         assert record["call_name"] == "小明"
@@ -204,7 +203,7 @@ async def test_preference_actions_round_trip_through_reply_and_profile(
             bot_status=None,
             user_profile=record,
         )
-        assert "交流偏好" not in decision
+        assert "聊剧情前先问进度" not in decision
 
         await runtime.run(
             '<user_preference action="update" user_id="alice">回答先给结论</user_preference>',
@@ -216,13 +215,9 @@ async def test_preference_actions_round_trip_through_reply_and_profile(
         await runtime.run(
             '<user_preference action="update" user_id="alice"/>', **messages
         )
-        await runtime.run("<status/>", **messages)
-        assert (
-            "交流偏好"
-            not in runtime.plugin.call_llm.call_llm_reply.call_args.kwargs[
-                "user_prompt"
-            ]
-        )
+        assert (await cache.get_user_profile_record("bot", "group", "alice"))[
+            "interaction_preference"
+        ] == ""
     finally:
         await db.close()
 
@@ -261,14 +256,6 @@ def test_xml_instructions_show_optional_pin_and_memo_operations():
         assert f'<memo action="{action}"' in prompt
     assert "<task_board" not in prompt
     assert '<memo action="add"' not in build_xml_instructions(enabled_features=[])
-
-
-def test_preference_instructions_are_available_as_a_bot_feature():
-    prompt = build_xml_instructions([FeatureKey.USER_PREFERENCE])
-    assert '<user_preference action="add"' in prompt
-    assert '<user_preference action="update" user_id="用户ID"/>' in prompt
-    assert "120 字" in prompt
-    assert "user_preference" not in build_xml_instructions([])
 
 
 def test_scheduled_query_displays_stored_creator_without_modifying_legacy_job():

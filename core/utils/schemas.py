@@ -36,7 +36,6 @@ class FeatureKey:
     BLOCK_USER = "block_user"
     GROUP_ADMIN = "group_admin"
     MEMO = "memo"
-    SLANG = "slang"
     STICKER = "sticker"
     SET_CALL_NAME = "set_call_name"
     USER_PREFERENCE = "user_preference"
@@ -243,7 +242,6 @@ FLAT_CLOSABLE_TAGS = [
     "user_preference",
     "set_avatar",
     "set_status",
-    "slang",
 ]
 
 # 内嵌或容器类非平铺自动闭合标签
@@ -309,7 +307,6 @@ class XmlLlmResult:
     send_stickers: list[str] = field(default_factory=list)
     # Session memo operations.
     memo_actions: list[dict] = field(default_factory=list)
-    slang_actions: list[dict] = field(default_factory=list)
     # TTS 语音输出
     tts_segments: list[TTSRequest] = field(default_factory=list)
     # 修改用户称呼请求

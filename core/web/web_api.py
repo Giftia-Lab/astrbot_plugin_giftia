@@ -9,7 +9,6 @@ from .memory_api import MemoryApi
 from .model_health_api import ModelHealthApi
 from .profile_api import ProfileApi
 from .report_api import ReportApi
-from .slang_api import SlangApi
 from .sticker_api import StickerApi
 from .task_api import TaskApi
 from .token_api import TokenApi
@@ -27,7 +26,6 @@ class GiftiaWebApi(
     LanceDBApi,
     BotStatusApi,
     TaskApi,
-    SlangApi,
     ProfileApi,
     StickerApi,
     ReportApi,

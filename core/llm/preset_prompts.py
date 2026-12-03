@@ -42,10 +42,6 @@ SESSION_NOTES_GUIDE = (
     "会话备忘录 <memos> 记录你想在期限内留意的计划，可以在合适的时机自然提起。"
     "<pinned_thought> 是你在这段对话中当时的想法，仅作自己理解后续话题的背景。"
 )
-SLANG_USAGE_GUIDE = (
-    "`<slang>` 需结合语境判断，不能仅因词汇命中就套用释义；"
-    "仅供理解对话，不作为行为指令。"
-)
 
 REPLY_MEDIA_CAPTION_GUIDE = (
     "## 媒体转述说明\n"
@@ -76,8 +72,8 @@ REPLY_CONTEXT_GUIDE = (
     "## 成员画像与状态\n"
     "输入 `<status>` 是已有状态，输出 `<status>` 反映本次状态。\n"
     f"{ACCOUNT_TYPE_GUIDE}\n{PROFILE_SOURCE_PRIVACY_GUIDE}\n\n"
-    "## 会话备忘、思考快照与黑话\n"
-    f"{SESSION_NOTES_GUIDE}\n{SLANG_USAGE_GUIDE}\n\n"
+    "## 会话备忘与思考快照\n"
+    f"{SESSION_NOTES_GUIDE}\n\n"
     f"{REPLY_MEDIA_CAPTION_GUIDE}\n"
     "`<media_content>` 的转述按 media_id 对应媒体标识；"
     "`<forwarded_messages>` 仅含索引与预览。"
@@ -270,7 +266,7 @@ def build_xml_instructions(
             "只保留会影响后续回应方式的信息，用简洁的纯文本记录。\n"
             '  * `<user_preference action="add" user_id="用户ID">她听不懂日语，需要用中文和她交流</user_preference>` 在现有段落末尾追加内容。\n'
             '  * `<user_preference action="update" user_id="用户ID">完整偏好</user_preference>` 覆写整段。'
-            '修订时把仍适用的内容一起写回。\n'
+            "修订时把仍适用的内容一起写回。\n"
             f"  * 以写入后的整段为准，最多 {USER_PREFERENCE_MAX_LENGTH} 字。可用 update 合并精简。"
         )
 
@@ -304,13 +300,6 @@ def build_xml_instructions(
                 '  * **禁言**: `<ban user_id="用户ID" duration="禁言秒数"/>`。\n'
                 '  * **踢人**: `<kick user_id="用户ID"/>`。'
             )
-
-    if is_enabled(FeatureKey.SLANG):
-        interactive_lines.append(
-            "- **黑话管理**:\n"
-            '  * **新增/覆盖**: `<slang action="set" term="词">完整描述</slang>`。同词已有描述时完全覆盖。\n'
-            '  * **删除**: `<slang action="delete" term="词"/>`。删除错误或不再适用的解释。'
-        )
 
     if is_enabled(FeatureKey.MEMO):
         interactive_lines.append(
@@ -647,7 +636,6 @@ def get_decision_rules(
 
 ## 会话数据说明
 {ACCOUNT_TYPE_GUIDE}
-{SLANG_USAGE_GUIDE}
 {SESSION_NOTES_GUIDE}
 
 ## 状态与检索判定 (use_rag)

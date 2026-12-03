@@ -14,7 +14,7 @@ Open Giftia WebUI from the AstrBot plugin page and select **长期记忆 (Long-t
 
 ![Manually assigning a memory type, using sample data](../images/memory-type-edit.jpg)
 
-Management pages and administrator commands handle deletion; the bot queries memories through `search_memory`. Directly supported personality, interest and agreement information is stored as individual facts.
+Management pages and administrator commands handle deletion. The bot queries memories through `search_memory`. Directly supported personality, interest and agreement information is stored as individual facts. A term’s agreed meaning in a conversation can also be entered as a fact.
 
 ## LanceDB versions
 

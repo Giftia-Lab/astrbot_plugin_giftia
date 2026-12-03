@@ -28,11 +28,6 @@ INTERACTIVE_FEATURES_METADATA = [
     },
     {"key": FeatureKey.GROUP_ADMIN, "label": "群管禁言/踢人", "note": "踢人仅OneBot"},
     {"key": FeatureKey.MEMO, "label": "会话备忘录", "note": ""},
-    {
-        "key": FeatureKey.SLANG,
-        "label": "黑话管理",
-        "note": "",
-    },
     {"key": FeatureKey.STICKER, "label": "表情包发送与收集", "note": ""},
     {"key": FeatureKey.SET_CALL_NAME, "label": "设置/修改用户称呼", "note": ""},
     {"key": FeatureKey.USER_PREFERENCE, "label": "交流偏好", "note": ""},
@@ -449,7 +444,12 @@ class BotConfigManager:
                 key = s.split("(")[0].strip() if "(" in s else s
                 if key == "task_board":
                     key = FeatureKey.MEMO
-                if key in ("memory_query", "memory_query_delete", "schedule_task"):
+                if key in (
+                    "memory_query",
+                    "memory_query_delete",
+                    "schedule_task",
+                    "slang",
+                ):
                     continue
                 if key and key not in normalized_features:
                     normalized_features.append(key)

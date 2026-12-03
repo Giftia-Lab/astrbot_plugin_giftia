@@ -9,7 +9,6 @@ from ..memory.atomic import memory_metadata
 from ..utils.relation_display import build_relation_display
 from ..utils.schemas import (
     ACCOUNT_TYPE_LABELS,
-    IMAGE_METADATA_PATTERN,
     MediaCaption,
     Memo,
     MessageData,
@@ -94,7 +93,6 @@ def build_decision_prompt(
     memo_limit: int = 3,
     message_truncate_limit: int = 1500,
     media_captions: list[MediaCaption] | None = None,
-    slang_entries: list[dict] | None = None,
     user_profiles: list[dict] | None = None,
 ) -> str:
     pending_keys = {msg.message_id or id(msg) for msg in pending_messages}
@@ -206,11 +204,6 @@ def build_decision_prompt(
         user_prompt.append(persistent_status_block)
     if bot_status:
         user_prompt.append(f"<status>\n{parse_status_to_str(bot_status)}\n</status>")
-    slang_block = build_slang_block(
-        slang_entries, all_messages, processed_messages, message_truncate_limit
-    )
-    if slang_block:
-        user_prompt.append(slang_block)
     if copied_timeline:
         pending_text = "\n".join(
             parse_message_to_str(
@@ -403,7 +396,6 @@ def build_reply_prompt(
     other_data: list[str] | None = None,
     bot_sticker: str | None = None,
     message_truncate_limit: int = 1500,
-    slang_entries: list[dict] | None = None,
     relation_changes: list[dict] | None = None,
     relation_score: dict[str, int | float] | None = None,
     user_profiles: list[dict] | None = None,
@@ -576,14 +568,6 @@ def build_reply_prompt(
     # 工具结果
     if tool_results:
         user_prompt.append(f"<tool_results>\n{tool_results}\n</tool_results>")
-    slang_block = build_slang_block(
-        slang_entries,
-        all_messages,
-        processed_messages[: len(all_messages)],
-        message_truncate_limit,
-    )
-    if slang_block:
-        user_prompt.append(slang_block)
     if copied_reply:
         reply_text = "\n".join(
             parse_message_to_str(
@@ -701,57 +685,6 @@ def build_reply_review_prompt(
                 "<pending_reply>\n" + "\n".join(drafts) + "\n</pending_reply>"
             )
     return "\n\n".join(prompt)
-
-
-def build_slang_block(
-    entries: list[dict] | None,
-    original_messages: list[MessageData],
-    rendered_messages: list[MessageData],
-    truncate_limit: int,
-) -> str:
-    """Render definitions whose literal terms occur in visible dialogue text.
-
-    Both the original body and the rendered, truncated body must contain a term.
-    This excludes matches introduced only by generated captions or metadata, and
-    matches removed by truncation. Message boundaries are never joined for matching.
-
-    Args:
-        entries: Vocabulary belonging to this bot and session.
-        original_messages: Original history and current message in prompt order.
-        rendered_messages: Corresponding messages after caption processing.
-        truncate_limit: The same body length limit used to render messages.
-
-    Returns:
-        An escaped XML block, or an empty string when nothing matches.
-    """
-    if not entries:
-        return ""
-    bodies = [
-        (
-            IMAGE_METADATA_PATTERN.sub(r"\1", original.content or ""),
-            (rendered.content or "")[:truncate_limit]
-            if truncate_limit > 0
-            else (rendered.content or ""),
-        )
-        for original, rendered in zip(original_messages, rendered_messages)
-        if getattr(original, "role", "message") != "operation_log"
-    ]
-    matched = {}
-    for entry in entries:
-        term = entry["term"]
-        if term and any(
-            term in original and term in rendered for original, rendered in bodies
-        ):
-            matched[term] = entry["description"]
-    if not matched:
-        return ""
-    lines = ["<slang>"]
-    lines.extend(
-        f"<term name={quoteattr(term)}>{escape(matched[term])}</term>"
-        for term in sorted(matched)
-    )
-    lines.append("</slang>")
-    return "\n".join(lines)
 
 
 def truncate_message_content(content: str | None, limit: int = 500) -> str:

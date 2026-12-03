@@ -508,15 +508,6 @@ class XmlParse:
                                 if k_clean:
                                     result.set_custom_status[k_clean] = v_clean
 
-                elif tag_name == "slang":
-                    result.slang_actions.append(
-                        {
-                            "action": self._attr_str(child, "action", ""),
-                            "term": self._attr_str(child, "term", ""),
-                            "description": child.get_text().strip(),
-                        }
-                    )
-
                 elif tag_name == "tool_call":
                     tool_name = self._attr_str(child, "name", "")
                     text = self._attr_str(child, "arguments", "") or child.get_text(

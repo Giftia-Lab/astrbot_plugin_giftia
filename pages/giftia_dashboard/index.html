@@ -56,32 +56,6 @@
 
         <!-- Main Body -->
         <main class="main-content">
-            <section id="tab-slang" class="tab-panel">
-                <div class="filter-card card">
-                    <div class="filter-row">
-                        <div class="filter-group">
-                            <label for="slang-bot">机器人</label>
-                            <select id="slang-bot"></select>
-                        </div>
-                        <div class="filter-group group-filter">
-                            <label for="slang-session">会话 / 群号</label>
-                            <select id="slang-session"></select>
-                            <datalist id="slang-sessions"></datalist>
-                        </div>
-                        <div class="filter-group flex-grow">
-                            <label for="slang-search">搜索词或描述</label>
-                            <input id="slang-search" placeholder="搜索词或描述...">
-                        </div>
-                        <div class="filter-group" style="align-self: flex-end;">
-                            <button id="slang-add" class="btn btn-primary">新增黑话</button>
-                        </div>
-                    </div>
-                </div>
-                <div class="slang-grid-container">
-                    <div class="slang-grid" id="slang-list"></div>
-                    <div id="slang-pagination" class="pagination-container"></div>
-                </div>
-            </section>
             <section id="tab-report-templates" class="tab-panel">
                 <div class="card report-toolbar">
                     <div class="report-toolbar-info">
@@ -1039,38 +1013,6 @@
             <div class="modal-footer">
                 <button type="button" class="btn btn-secondary" variant="text" onclick="closeModal('create-task-modal')">取消</button>
                 <button type="submit" id="create-task-submit" class="btn btn-primary" variant="tonal">创建</button>
-            </div>
-        </form>
-    </div>
-
-    <div id="slang-modal" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="slang-modal-title">
-        <form id="slang-form" class="modal-card card">
-            <div class="modal-header">
-                <h2 id="slang-modal-title" class="text-h3 pa-4 pb-0 pl-6">新增黑话</h2>
-                <button type="button" class="modal-close-btn" aria-label="关闭" onclick="closeModal('slang-modal')">&times;</button>
-            </div>
-            <div class="modal-body">
-                <div class="form-group">
-                    <label for="slang-edit-bot">机器人</label>
-                    <input id="slang-edit-bot" required readonly>
-                </div>
-                <div class="form-group">
-                    <label for="slang-edit-session">会话 / 群号</label>
-                    <input id="slang-edit-session" list="slang-sessions" required placeholder="群聊填群号，私聊填用户ID">
-                </div>
-                <div class="form-group">
-                    <label for="slang-edit-term">词</label>
-                    <input id="slang-edit-term" required maxlength="100" pattern="\S+" placeholder="例如：蹬（不能包含空白）">
-                </div>
-                <div class="form-group">
-                    <label for="slang-edit-description">描述</label>
-                    <textarea id="slang-edit-description" required maxlength="2000" rows="5" placeholder="例如：不心疼地使用。"></textarea>
-                </div>
-                <p id="slang-form-error" role="alert" class="muted-text"></p>
-            </div>
-            <div class="modal-footer">
-                <button type="button" class="btn btn-secondary" variant="text" onclick="closeModal('slang-modal')">取消</button>
-                <button id="slang-save" type="submit" class="btn btn-primary" variant="tonal">保存</button>
             </div>
         </form>
     </div>

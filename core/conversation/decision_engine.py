@@ -392,9 +392,6 @@ class DecisionEngine:
                 self.plugin, "reply_message_truncate_limit", 1500
             ),
             media_captions=media_captions,
-            slang_entries=await self.plugin.db.slang_repo.get_entries(
-                bot_name, group_or_user_id
-            ),
         )
         if review_context:
             user_prompt += "\n\n" + review_context
