@@ -397,17 +397,11 @@ async def test_dashboard_group_names_keep_bot_scope_and_filter_ids(runtime):
     await runtime.db.upsert_group_profile(
         bot_name="bot", group_or_user_id="123", profile="群规内容"
     )
-    await runtime.db.conn.execute(
-        "INSERT INTO slang (bot_name, group_or_user_id, term, description, created_at, updated_at) "
-        "VALUES ('bot', '123', '词语', '解释', '2026-11-10', '2026-11-10')"
-    )
-    await runtime.db.conn.commit()
     api = GiftiaWebApi(runtime.plugin)
     handlers = {
         "chat_history/filter_options": api.get_chat_history_filter_options,
         "profiles/group/filter_options": api.get_group_profile_filter_options,
         "profiles/group": api.get_group_profiles,
-        "slang/filter_options": api.get_slang_filter_options,
     }
     app = FastAPI()
 

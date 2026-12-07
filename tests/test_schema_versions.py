@@ -183,6 +183,8 @@ async def test_fresh_database_has_latest_schema_without_running_migrations(
     migration.assert_not_awaited()
     assert await schema_version(database) == migrations.CURRENT_SCHEMA_VERSION
     assert not any("ALTER TABLE" in sql.upper() for sql in statements)
+    async with database.execute("PRAGMA table_info(slang)") as cursor:
+        assert await cursor.fetchall() == []
     async with database.execute("PRAGMA table_info(chat_history)") as cursor:
         columns = {row[1] for row in await cursor.fetchall()}
     assert {"processing_status", "memory_status"} <= columns
@@ -277,7 +279,7 @@ async def test_unversioned_current_database_adopts_baseline_only_once(
 
 
 @pytest.mark.asyncio
-async def test_legacy_upgrade_matches_the_complete_latest_schema():
+async def test_legacy_upgrade_matches_the_latest_active_schema():
     snapshots = []
     for legacy in (False, True):
         async with aiosqlite.connect(":memory:") as conn:
@@ -305,6 +307,8 @@ async def test_legacy_upgrade_matches_the_complete_latest_schema():
                 "AND name NOT LIKE 'sqlite_%' ORDER BY name"
             ) as cursor:
                 tables = [row[0] for row in await cursor.fetchall()]
+            if legacy:
+                tables.remove("slang")
             snapshot = {}
             for table in tables:
                 async with conn.execute(f"PRAGMA table_info({table})") as cursor:
@@ -322,6 +326,25 @@ async def test_legacy_upgrade_matches_the_complete_latest_schema():
                 snapshot[table] = (columns, indexed_columns)
             snapshots.append(snapshot)
     assert snapshots[0] == snapshots[1]
+
+
+@pytest.mark.asyncio
+async def test_upgrade_preserves_retired_slang_entries(database):
+    version, create_legacy_schema = migrations.MIGRATIONS[0]
+    await create_legacy_schema(database)
+    await database.execute(f"PRAGMA user_version={version}")
+    await database.execute(
+        "INSERT INTO slang (bot_name, group_or_user_id, term, description, "
+        "created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
+        ("bot", "123", "term", "definition", "2026-11-01", "2026-11-01"),
+    )
+    await database.commit()
+
+    await schema.initialize_database(database)
+    async with database.execute(
+        "SELECT bot_name, group_or_user_id, term, description FROM slang"
+    ) as cursor:
+        assert await cursor.fetchall() == [("bot", "123", "term", "definition")]
 
 
 @pytest.mark.asyncio

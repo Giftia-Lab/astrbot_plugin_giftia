@@ -89,7 +89,6 @@ def runtime():
             get_user_common_groups=AsyncMock(return_value={}),
             get_relation_changes=AsyncMock(return_value=[]),
             get_relation_score=AsyncMock(return_value={}),
-            slang_repo=SimpleNamespace(get_entries=AsyncMock(return_value=[])),
             update_message_reply_decision=AsyncMock(),
         ),
         call_llm=SimpleNamespace(call_llm_reply=AsyncMock(return_value=XmlLlmResult())),

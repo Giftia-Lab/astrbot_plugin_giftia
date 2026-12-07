@@ -9,7 +9,6 @@ from ..memory.atomic import memory_metadata
 from ..utils.relation_display import build_relation_display
 from ..utils.schemas import (
     ACCOUNT_TYPE_LABELS,
-    IMAGE_METADATA_PATTERN,
     MediaCaption,
     Memo,
     MessageData,
@@ -94,15 +93,11 @@ def build_decision_prompt(
     memo_limit: int = 3,
     message_truncate_limit: int = 1500,
     media_captions: list[MediaCaption] | None = None,
-    slang_entries: list[dict] | None = None,
     user_profiles: list[dict] | None = None,
 ) -> str:
-    pending_ids = {msg.message_id for msg in pending_messages if msg.message_id}
-    recent_messages = [
-        msg
-        for msg in recent_messages
-        if not msg.message_id or msg.message_id not in pending_ids
-    ]
+    pending_keys = {msg.message_id or id(msg) for msg in pending_messages}
+    history, timeline = prepare_reply_message_context(recent_messages, pending_messages)
+    all_messages = [*history, *timeline]
     current_message = next(
         (msg for msg in reversed(pending_messages) if str(msg.user_id) == str(user_id)),
         None,
@@ -111,8 +106,8 @@ def build_decision_prompt(
     curr_nickname = ""
     if current_message and str(current_message.user_id) == str(user_id):
         curr_nickname = current_message.nickname
-    elif recent_messages:
-        for msg in reversed(recent_messages):
+    else:
+        for msg in reversed(all_messages):
             if str(msg.user_id) == str(user_id) and msg.nickname:
                 curr_nickname = msg.nickname
                 break
@@ -133,12 +128,6 @@ def build_decision_prompt(
         if str(brief.get("user_id")) not in profile_ids
     ]
 
-    # 合并近期消息与当前消息进行统一的频次与内联处理
-    all_messages = []
-    if recent_messages:
-        all_messages.extend(recent_messages)
-    all_messages.extend(pending_messages)
-
     processed_messages, _ = process_media_captions_for_prompt(
         messages=all_messages,
         media_captions=media_captions or [],
@@ -157,11 +146,8 @@ def build_decision_prompt(
         active_user_briefs=[*active_user_briefs, *profile_call_names],
     )
 
-    # 拆分回 recent_messages 和 current_message
-    copied_recent = (
-        processed_messages[: len(recent_messages)] if recent_messages else []
-    )
-    copied_pending = processed_messages[len(recent_messages) :]
+    copied_recent = processed_messages[: len(history)]
+    copied_timeline = processed_messages[len(history) :]
 
     user_prompt = []
     # Keep session data and manually maintained rules in the stable prefix.
@@ -176,11 +162,7 @@ def build_decision_prompt(
     active_user_briefs_block = build_active_user_briefs(active_user_briefs)
     if active_user_briefs_block:
         user_prompt.append(active_user_briefs_block)
-    decision_messages = []
-    if copied_recent:
-        decision_messages.extend(copied_recent)
-    decision_messages.extend(copied_pending)
-    forwarded_messages_block = build_forwarded_messages_block(decision_messages)
+    forwarded_messages_block = build_forwarded_messages_block(processed_messages)
     if forwarded_messages_block:
         user_prompt.append(forwarded_messages_block)
     # 近期消息
@@ -222,17 +204,15 @@ def build_decision_prompt(
         user_prompt.append(persistent_status_block)
     if bot_status:
         user_prompt.append(f"<status>\n{parse_status_to_str(bot_status)}\n</status>")
-    slang_block = build_slang_block(
-        slang_entries, all_messages, processed_messages, message_truncate_limit
-    )
-    if slang_block:
-        user_prompt.append(slang_block)
-    if copied_pending:
+    if copied_timeline:
         pending_text = "\n".join(
             parse_message_to_str(
-                msg, truncate_limit=message_truncate_limit, include_thought=True
+                msg,
+                truncate_limit=message_truncate_limit,
+                include_thought=True,
+                pending=(original.message_id or id(original)) in pending_keys,
             )
-            for msg in copied_pending
+            for original, msg in zip(timeline, copied_timeline)
         )
         user_prompt.append(f"<pending_messages>\n{pending_text}\n</pending_messages>")
     # 当前时间戳置底，避免破坏前缀缓存
@@ -349,14 +329,14 @@ def prepare_reply_message_context(
     recent_messages: list[MessageData],
     reply_messages: list[MessageData],
 ) -> tuple[list[MessageData], list[MessageData]]:
-    """Align reply context without changing the frozen processing targets.
+    """Align conversation context around the first frozen target.
 
     Args:
-        recent_messages: Session history from the reply's snapshot.
-        reply_messages: Frozen batch selected for this reply.
+        recent_messages: Stored session snapshot, which may include targets.
+        reply_messages: Frozen target messages for the current batch.
 
     Returns:
-        History before the first target and the remaining reply timeline.
+        History before the first target and the remaining timeline.
     """
     if not reply_messages:
         return recent_messages, []
@@ -416,7 +396,6 @@ def build_reply_prompt(
     other_data: list[str] | None = None,
     bot_sticker: str | None = None,
     message_truncate_limit: int = 1500,
-    slang_entries: list[dict] | None = None,
     relation_changes: list[dict] | None = None,
     relation_score: dict[str, int | float] | None = None,
     user_profiles: list[dict] | None = None,
@@ -562,7 +541,9 @@ def build_reply_prompt(
 
     # 4. 即时刺激与心境生成区（高权重近因区，为生成提供直接依据，变动置底保护上方缓存）
     for profile in user_profiles:
-        user_profile_block = build_user_profile_block(**profile)
+        user_profile_block = build_user_profile_block(
+            **profile, include_interaction_preference=True
+        )
         if user_profile_block:
             user_prompt.append(user_profile_block)
     memo_block = build_memo_block(memos, memo_limit)
@@ -587,14 +568,6 @@ def build_reply_prompt(
     # 工具结果
     if tool_results:
         user_prompt.append(f"<tool_results>\n{tool_results}\n</tool_results>")
-    slang_block = build_slang_block(
-        slang_entries,
-        all_messages,
-        processed_messages[: len(all_messages)],
-        message_truncate_limit,
-    )
-    if slang_block:
-        user_prompt.append(slang_block)
     if copied_reply:
         reply_text = "\n".join(
             parse_message_to_str(
@@ -714,57 +687,6 @@ def build_reply_review_prompt(
     return "\n\n".join(prompt)
 
 
-def build_slang_block(
-    entries: list[dict] | None,
-    original_messages: list[MessageData],
-    rendered_messages: list[MessageData],
-    truncate_limit: int,
-) -> str:
-    """Render definitions whose literal terms occur in visible dialogue text.
-
-    Both the original body and the rendered, truncated body must contain a term.
-    This excludes matches introduced only by generated captions or metadata, and
-    matches removed by truncation. Message boundaries are never joined for matching.
-
-    Args:
-        entries: Vocabulary belonging to this bot and session.
-        original_messages: Original history and current message in prompt order.
-        rendered_messages: Corresponding messages after caption processing.
-        truncate_limit: The same body length limit used to render messages.
-
-    Returns:
-        An escaped XML block, or an empty string when nothing matches.
-    """
-    if not entries:
-        return ""
-    bodies = [
-        (
-            IMAGE_METADATA_PATTERN.sub(r"\1", original.content or ""),
-            (rendered.content or "")[:truncate_limit]
-            if truncate_limit > 0
-            else (rendered.content or ""),
-        )
-        for original, rendered in zip(original_messages, rendered_messages)
-        if getattr(original, "role", "message") != "operation_log"
-    ]
-    matched = {}
-    for entry in entries:
-        term = entry["term"]
-        if term and any(
-            term in original and term in rendered for original, rendered in bodies
-        ):
-            matched[term] = entry["description"]
-    if not matched:
-        return ""
-    lines = ["<slang>"]
-    lines.extend(
-        f"<term name={quoteattr(term)}>{escape(matched[term])}</term>"
-        for term in sorted(matched)
-    )
-    lines.append("</slang>")
-    return "\n".join(lines)
-
-
 def truncate_message_content(content: str | None, limit: int = 500) -> str:
     if not content:
         return ""
@@ -776,7 +698,11 @@ def truncate_message_content(content: str | None, limit: int = 500) -> str:
 
 
 def parse_message_to_str(
-    message: MessageData, truncate_limit: int = 500, *, include_thought: bool = False
+    message: MessageData,
+    truncate_limit: int = 500,
+    *,
+    include_thought: bool = False,
+    pending: bool = False,
 ) -> str:
     """Render one message, optionally with its local conversation annotation.
 
@@ -784,6 +710,7 @@ def parse_message_to_str(
         message: Original timeline entry.
         truncate_limit: Character budget for its content.
         include_thought: Include private annotations in the owning conversation.
+        pending: Mark a message selected for the current decision batch.
 
     Returns:
         XML for the message and any visible thought.
@@ -806,6 +733,8 @@ def parse_message_to_str(
             if prop == "time":
                 value = format_time_to_hhmmss(value)
             props += f" {prop}={quoteattr(str(value))}"
+    if pending:
+        props += ' pending="true"'
     truncated_content = truncate_message_content(message.content, limit=truncate_limit)
     text = f"<message{props}>{truncated_content}</message>"
     if include_thought and message.pinned_thought and not message.is_recalled:
@@ -1124,6 +1053,8 @@ def build_user_profile_block(
     relation_changes: list[dict] | None = None,
     relation_score: dict[str, int | float] | None = None,
     common_groups: list[dict] | None = None,
+    *,
+    include_interaction_preference: bool = False,
 ) -> str:
     parts = []
     if user_id:
@@ -1140,6 +1071,10 @@ def build_user_profile_block(
                 structured_lines.append(f"{label}：{value}")
         if structured_lines:
             parts.append("\n".join(structured_lines))
+        if include_interaction_preference:
+            preference = str(user_profile.get("interaction_preference") or "").strip()
+            if preference:
+                parts.append(f"交流偏好：{escape(preference)}")
     elif user_profile:
         profile_text = normalize_profile_text(user_profile)
         if profile_text:

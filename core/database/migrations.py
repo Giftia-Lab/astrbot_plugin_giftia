@@ -630,6 +630,17 @@ async def _migrate_to_v11(conn: aiosqlite.Connection) -> None:
         await conn.execute(statement)
 
 
+async def _migrate_to_v12(conn: aiosqlite.Connection) -> None:
+    """Add one interaction preference to each shared user profile.
+
+    Args:
+        conn: Database connection being initialized.
+    """
+    await _add_missing_columns(
+        conn, "user_profiles", (("interaction_preference", "TEXT NOT NULL DEFAULT ''"),)
+    )
+
+
 # Schema versions are independent of plugin releases; released steps stay frozen.
 MIGRATIONS = (
     (1, _migrate_legacy_to_v1),
@@ -643,6 +654,7 @@ MIGRATIONS = (
     (9, _migrate_to_v9),
     (10, _migrate_to_v10),
     (11, _migrate_to_v11),
+    (12, _migrate_to_v12),
 )
 CURRENT_SCHEMA_VERSION = MIGRATIONS[-1][0]
 

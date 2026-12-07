@@ -428,11 +428,11 @@ async def test_context_rules_stay_in_system_and_are_stable_across_recall_results
             "这些记忆若可能涉及隐私",
             "非本会话互动记录若可能涉及隐私",
             "记录你想在期限内留意的计划",
-            "仅供理解对话",
         ):
             assert rule in context
             assert rule not in user_prompt
         assert "`<recent_messages>` 是" not in system[output_start:]
+        assert "<slang" not in system
         for data in ("本轮专属的记忆正文", "本轮专属的聊天正文", "本会话的自定义群规"):
             assert data not in system
         assert "本会话的自定义群规" in user_prompt

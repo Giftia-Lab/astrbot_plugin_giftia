@@ -902,6 +902,7 @@ class ChatManager:
                     previous_active_counter = self.plugin.active_reply_counters.get(
                         reply_key, 0
                     )
+                    review_scope = ExitStack()
                     try:
                         async with self.plugin.parse_locks[parse_key]:
                             if (
@@ -1022,19 +1023,30 @@ class ChatManager:
                             bot_name, group_or_user_id, state.current, "processing"
                         )
                         state.last_started = time.monotonic()
-                        batch_ids = {
-                            item.message.message_id
-                            for item in [*state.current, *blocked]
+                        pending_messages = [item.message for item in state.current]
+                        pending_ids = {msg.message_id for msg in pending_messages}
+                        excluded_from_history = pending_ids | {
+                            item.message.message_id for item in blocked
                         }
                         self.plugin.context_windows.select(
                             bot_name,
                             group_or_user_id,
                             recent,
-                            [item.message for item in state.current],
+                            pending_messages,
                         )
                         history = [
-                            msg for msg in recent if msg.message_id not in batch_ids
+                            msg
+                            for msg in recent
+                            if msg.message_id not in excluded_from_history
                         ][-12:]
+                        history_entries = {id(msg) for msg in history}
+                        # Keep target positions in the snapshot for equal or missing times.
+                        decision_snapshot = [
+                            msg
+                            for msg in recent
+                            if msg.message_id in pending_ids
+                            or id(msg) in history_entries
+                        ]
                         timing = ReplyTiming()
                         (
                             should_reply,
@@ -1048,8 +1060,8 @@ class ChatManager:
                                 "nickname", bot_name
                             ),
                             group_or_user_id=group_or_user_id,
-                            pending_messages=[item.message for item in state.current],
-                            recent_messages=history,
+                            pending_messages=pending_messages,
+                            recent_messages=decision_snapshot,
                             force_reply=any(item.force_reply for item in state.current),
                             review_context=review_context,
                             timing=timing,
@@ -1096,6 +1108,19 @@ class ChatManager:
                                         bot_name, group_or_user_id
                                     )
                                 )
+                                formatter = getattr(
+                                    getattr(self.plugin, "message_parser", None),
+                                    "media_formatter",
+                                    None,
+                                )
+                                if formatter is not None:
+                                    # Let new messages be stored without holding the
+                                    # parse lock through image caption requests.
+                                    review_scope.enter_context(
+                                        formatter.defer_image_captions(
+                                            bot_name, group_or_user_id
+                                        )
+                                    )
                         blocked = [
                             item
                             for item in state.current
@@ -1196,6 +1221,7 @@ class ChatManager:
                             exc_info=True,
                         )
                     finally:
+                        review_scope.close()
                         state.current = []
                         inactive = (
                             self.plugin.active_reply_counters.get(reply_key, 0) <= 0

@@ -1,6 +1,7 @@
 import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
+from xml.etree.ElementTree import fromstring
 
 import pytest
 from core.bot.bot_config_manager import DEFAULT_BOT_CONFIG, BotConfigManager
@@ -137,6 +138,21 @@ def test_model_switches_are_removed_on_load_and_save(tmp_path, legacy_enabled):
     assert saved["enabled"] is False
 
 
+def test_retired_slang_feature_is_removed_on_load_and_save(tmp_path):
+    manager = BotConfigManager.__new__(BotConfigManager)
+    manager.config_file = tmp_path / "bots_config.json"
+    manager.config_file.write_text(
+        json.dumps([{"name": "bot", "enabled_interactive_features": ["slang", "memo"]}])
+    )
+
+    loaded = manager.load_bots()
+    assert loaded[0]["enabled_interactive_features"] == ["memo"]
+    assert manager.save_bots(loaded)
+    assert json.loads(manager.config_file.read_text())[0]["enabled_interactive_features"] == [
+        "memo"
+    ]
+
+
 @pytest.fixture
 def runtime():
     plugin = SimpleNamespace(
@@ -148,7 +164,6 @@ def runtime():
         tools_config={},
         db=SimpleNamespace(
             update_message_decision=AsyncMock(),
-            slang_repo=SimpleNamespace(get_entries=AsyncMock(return_value=[])),
         ),
         data_cache=SimpleNamespace(
             is_bot_muted=Mock(return_value=False),
@@ -156,6 +171,7 @@ def runtime():
             get_bot_status=AsyncMock(return_value=Status()),
             get_group_profile=AsyncMock(return_value=""),
             get_group_prompt_data=AsyncMock(return_value=""),
+            get_caption_by_hash=AsyncMock(return_value=None),
             get_user_profile_record=AsyncMock(return_value={}),
             get_user_relation=AsyncMock(return_value=None),
             build_active_user_briefs=AsyncMock(return_value=[]),
@@ -287,11 +303,32 @@ async def test_failed_decision_is_not_recorded_as_no_reply(runtime):
 
 @pytest.mark.asyncio
 async def test_no_reply_decision_observes_backfill_and_current_snapshot(runtime):
-    history = MessageData(message_id="history", content="earlier", user_id="other")
+    history = MessageData(message_id="history", content="几点开始？", user_id="other")
+    runtime.message.content = "[图片:0123456789abcdef]"
+    runtime.message.media_id_list = ["0123456789abcdef"]
+    answer = MessageData(message_id="answer", content="八点开始。", user_id="999")
     result = await runtime.engine.evaluate_decision(
-        runtime.event, "bot", "Bot", "100", [runtime.message], [history]
+        runtime.event,
+        "bot",
+        "Bot",
+        "100",
+        [runtime.message],
+        [history, runtime.message, answer],
     )
     assert result[0] is False
     runtime.plugin.passive_memory_manager.observe_messages.assert_awaited_once_with(
-        "bot", "100", "999", [history, runtime.message]
+        "bot", "100", "999", [history, runtime.message, answer]
     )
+    runtime.plugin.db.update_message_decision.assert_awaited_once_with(
+        bot_name="bot",
+        group_or_user_id="100",
+        message_id="message",
+        reply_decision=0,
+        use_rag=2,
+    )
+    prompt = runtime.plugin.call_llm.call_llm_decision.await_args.kwargs["user_prompt"]
+    root = fromstring(f"<context>{prompt}</context>")
+    pending, context = root.findall("pending_messages/message")
+    assert pending.get("pending") == "true" and pending.text == runtime.message.content
+    assert context.get("user_id") == answer.user_id
+    assert context.get("pending") is None and context.text == answer.content

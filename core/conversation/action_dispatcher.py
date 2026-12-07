@@ -901,6 +901,38 @@ class ActionDispatcher:
             group_or_user_id=group_or_user_id,
             llm_result=llm_result,
         )
+        for operation in llm_result.user_preference_actions:
+            action, user_id = operation["action"], operation["user_id"]
+            tag = f"<user_preference action={quoteattr(action)} user_id={quoteattr(user_id)}"
+            try:
+                if not self._interactive_feature_enabled(
+                    FeatureKey.USER_PREFERENCE, bot_conf
+                ):
+                    raise ValueError("交流偏好互动功能未启用")
+                if (
+                    not user_id
+                    or user_id == str(event.get_self_id())
+                    or (user_id not in llm_result.tool_context.get("user_ids", ()))
+                ):
+                    raise ValueError("user_id 必须是本轮发言者的账号")
+                await self.plugin.db.write_user_preference(
+                    bot_name, group_or_user_id, **operation
+                )
+                self.plugin.data_cache.invalidate_user_profile(bot_name, user_id)
+            except ValueError as error:
+                log = f"{tag} result='failed' reason={quoteattr(str(error))}/>"
+                llm_result.xml_tool_results.append(
+                    {"name": "user_preference", "results": log}
+                )
+            except Exception:
+                logger.exception(
+                    "[Giftia] Failed to save interaction preference for %s", user_id
+                )
+                log = f"{tag} result='failed' reason='保存交流偏好失败'/>"
+            else:
+                log = f"{tag} result='success'/>"
+            common_logs.append(log)
+
         set_status_logs = await self._dispatch_set_status_actions(
             event=event,
             bot_name=bot_name,
@@ -967,35 +999,6 @@ class ActionDispatcher:
                 logger.warning(f"[Giftia] Avatar description action failed: {e}")
                 common_logs.append(
                     f"<set_avatar user_id={quoteattr(user_id)} "
-                    f"result='failed' reason={quoteattr(str(e))}/>"
-                )
-
-        for item in llm_result.slang_actions:
-            action = item.get("action", "")
-            term = item.get("term", "")
-            try:
-                if not self._interactive_feature_enabled(FeatureKey.SLANG, bot_name):
-                    raise ValueError("黑话管理工具未启用")
-                if action == "set":
-                    await self.plugin.db.slang_repo.set_entry(
-                        bot_name, group_or_user_id, term, item.get("description", "")
-                    )
-                    result = "success"
-                elif action == "delete":
-                    deleted = await self.plugin.db.slang_repo.delete_entry(
-                        bot_name, group_or_user_id, term
-                    )
-                    result = "deleted" if deleted else "not_found"
-                else:
-                    raise ValueError("黑话工具仅支持 set 和 delete")
-                common_logs.append(
-                    f"<slang action={quoteattr(action)} term={quoteattr(term)} "
-                    f"result={quoteattr(result)}/>"
-                )
-            except Exception as e:
-                logger.warning(f"[Giftia] Slang action failed: {e}")
-                common_logs.append(
-                    f"<slang action={quoteattr(action)} term={quoteattr(term)} "
                     f"result='failed' reason={quoteattr(str(e))}/>"
                 )
 

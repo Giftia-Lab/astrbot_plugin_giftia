@@ -288,6 +288,7 @@ async def test_v1_names_migrate_once_as_unscoped_fallbacks(
             record = await db.get_user_profile_record("bot", group, "user")
             assert record["call_name"] == "旧称呼" and record["local_call_name"] is None
             assert record["avatar_description"] == "保留头像"
+            assert record["interaction_preference"] == ""
         await db.upsert_user_profile(
             "bot", "group-a", "user", profile_fields={"call_name": "新称呼"}
         )

@@ -4,6 +4,7 @@ from datetime import datetime
 
 from apscheduler.jobstores.sqlalchemy import SQLAlchemyJobStore
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
+from apscheduler.triggers.base import BaseTrigger
 from apscheduler.triggers.cron import CronTrigger
 from apscheduler.triggers.date import DateTrigger
 
@@ -44,12 +45,21 @@ class Scheduler:
         self,
         task_id: str,
         func_name: str,
-        time_expr: str,
+        time_expr: str | BaseTrigger,
         args: list | None = None,
         kwargs: dict | None = None,
     ) -> str:
-        """
-        添加一个定时任务，支持 Cron 表达式和具体日期时间
+        """Add a job using a date, cron expression, or scheduler trigger.
+
+        Args:
+            task_id: Persistent job identifier.
+            func_name: Registered function to run.
+            time_expr: Date or cron for reminders, or a trigger for system jobs.
+            args: Positional arguments to the registered function.
+            kwargs: Keyword arguments to the registered function.
+
+        Returns:
+            The result message shown to the job creator.
         """
         if func_name not in self.registered_funcs:
             logger.error(f"添加任务失败：函数 '{func_name}' 未注册")
@@ -58,19 +68,20 @@ class Scheduler:
         args = args or []
         kwargs = kwargs or {}
 
-        # 智能识别触发器类型
-        trigger = None
-        try:
-            run_date = datetime.fromisoformat(time_expr)
-            trigger = DateTrigger(run_date=run_date)
-        except ValueError:
+        if isinstance(time_expr, BaseTrigger):
+            trigger = time_expr
+        else:
             try:
-                trigger = CronTrigger.from_crontab(time_expr)
+                run_date = datetime.fromisoformat(time_expr)
+                trigger = DateTrigger(run_date=run_date)
             except ValueError:
-                logger.error(
-                    f"任务 {task_id} 时间格式错误 (既不是日期也不是合法的 Cron): {time_expr}"
-                )
-                return f"任务 {task_id} 时间格式错误 (既不是日期也不是合法的 Cron): {time_expr}"
+                try:
+                    trigger = CronTrigger.from_crontab(time_expr)
+                except ValueError:
+                    logger.error(
+                        f"任务 {task_id} 时间格式错误 (既不是日期也不是合法的 Cron): {time_expr}"
+                    )
+                    return f"任务 {task_id} 时间格式错误 (既不是日期也不是合法的 Cron): {time_expr}"
 
         try:
             self.scheduler.add_job(

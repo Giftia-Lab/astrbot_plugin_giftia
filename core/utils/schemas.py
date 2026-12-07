@@ -17,6 +17,7 @@ ACCOUNT_TYPE_LABELS = {
     "official_bot": "QQ 官方机器人",
     "qq_account": "普通 QQ 账号",
 }
+USER_PREFERENCE_MAX_LENGTH = 120
 
 
 class ImageSendType(int, Enum):
@@ -35,9 +36,9 @@ class FeatureKey:
     BLOCK_USER = "block_user"
     GROUP_ADMIN = "group_admin"
     MEMO = "memo"
-    SLANG = "slang"
     STICKER = "sticker"
     SET_CALL_NAME = "set_call_name"
+    USER_PREFERENCE = "user_preference"
     SET_AVATAR = "set_avatar"
     PERSISTENT_STATUS = "persistent_status"
     LEAVE = "leave"
@@ -238,9 +239,9 @@ FLAT_CLOSABLE_TAGS = [
     "decision",
     "caption",
     "set_call_name",
+    "user_preference",
     "set_avatar",
     "set_status",
-    "slang",
 ]
 
 # 内嵌或容器类非平铺自动闭合标签
@@ -306,7 +307,6 @@ class XmlLlmResult:
     send_stickers: list[str] = field(default_factory=list)
     # Session memo operations.
     memo_actions: list[dict] = field(default_factory=list)
-    slang_actions: list[dict] = field(default_factory=list)
     # TTS 语音输出
     tts_segments: list[TTSRequest] = field(default_factory=list)
     # 修改用户称呼请求
@@ -322,3 +322,4 @@ class XmlLlmResult:
     thought_anchor: MessageData | None = None
     # Background subagent delegation requests parsed from <sub_agent> tags.
     sub_agent_tasks: list[dict] = field(default_factory=list)
+    user_preference_actions: list[dict[str, str]] = field(default_factory=list)

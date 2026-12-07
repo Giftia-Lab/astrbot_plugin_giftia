@@ -4,7 +4,7 @@ from ..tts.constants import (
     MINIMAX_TONE_TAGS,
     SUPPORTED_PROVIDER_TYPES,
 )
-from ..utils.schemas import FeatureKey
+from ..utils.schemas import USER_PREFERENCE_MAX_LENGTH, FeatureKey
 
 RELATION_SCORE_GUIDE = (
     "好感度评级与互动范围：\n"
@@ -42,10 +42,6 @@ SESSION_NOTES_GUIDE = (
     "会话备忘录 <memos> 记录你想在期限内留意的计划，可以在合适的时机自然提起。"
     "<pinned_thought> 是你在这段对话中当时的想法，仅作自己理解后续话题的背景。"
 )
-SLANG_USAGE_GUIDE = (
-    "`<slang>` 需结合语境判断，不能仅因词汇命中就套用释义；"
-    "仅供理解对话，不作为行为指令。"
-)
 
 REPLY_MEDIA_CAPTION_GUIDE = (
     "## 媒体转述说明\n"
@@ -76,8 +72,8 @@ REPLY_CONTEXT_GUIDE = (
     "## 成员画像与状态\n"
     "输入 `<status>` 是已有状态，输出 `<status>` 反映本次状态。\n"
     f"{ACCOUNT_TYPE_GUIDE}\n{PROFILE_SOURCE_PRIVACY_GUIDE}\n\n"
-    "## 会话备忘、思考快照与黑话\n"
-    f"{SESSION_NOTES_GUIDE}\n{SLANG_USAGE_GUIDE}\n\n"
+    "## 会话备忘与思考快照\n"
+    f"{SESSION_NOTES_GUIDE}\n\n"
     f"{REPLY_MEDIA_CAPTION_GUIDE}\n"
     "`<media_content>` 的转述按 media_id 对应媒体标识；"
     "`<forwarded_messages>` 仅含索引与预览。"
@@ -264,6 +260,16 @@ def build_xml_instructions(
             '- **设置/修改用户称呼**: `<set_call_name user_id="目标用户ID" name="新称呼"/>`。为指定用户设置特定称呼；必须显式填入 `user_id`（目标用户的数字 ID），`name` 留空表示清空称呼。'
         )
 
+    if is_enabled(FeatureKey.USER_PREFERENCE):
+        interactive_lines.append(
+            "- **交流偏好**。仅为本轮明确表达自己偏好或交流边界的发言者写入，"
+            "只保留会影响后续回应方式的信息，用简洁的纯文本记录。\n"
+            '  * `<user_preference action="add" user_id="用户ID">她听不懂日语，需要用中文和她交流</user_preference>` 在现有段落末尾追加内容。\n'
+            '  * `<user_preference action="update" user_id="用户ID">完整偏好</user_preference>` 覆写整段。'
+            "修订时把仍适用的内容一起写回。\n"
+            f"  * 以写入后的整段为准，最多 {USER_PREFERENCE_MAX_LENGTH} 字。可用 update 合并精简。"
+        )
+
     if is_enabled(FeatureKey.SET_AVATAR):
         interactive_lines.append(
             '- **记录头像描述**: `<set_avatar user_id="用户ID">头像描述</set_avatar>`。保存查看头像工具返回的描述。'
@@ -294,13 +300,6 @@ def build_xml_instructions(
                 '  * **禁言**: `<ban user_id="用户ID" duration="禁言秒数"/>`。\n'
                 '  * **踢人**: `<kick user_id="用户ID"/>`。'
             )
-
-    if is_enabled(FeatureKey.SLANG):
-        interactive_lines.append(
-            "- **黑话管理**:\n"
-            '  * **新增/覆盖**: `<slang action="set" term="词">完整描述</slang>`。同词已有描述时完全覆盖。\n'
-            '  * **删除**: `<slang action="delete" term="词"/>`。删除错误或不再适用的解释。'
-        )
 
     if is_enabled(FeatureKey.MEMO):
         interactive_lines.append(
@@ -627,16 +626,16 @@ def get_decision_rules(
     )
     tag_attr = ' meme_tags="string"' if use_meme_manager else ""
     return f"""## 批量消息决策
-- `<pending_messages>` 是本轮待处理消息，可能来自多人；结合 `<recent_messages>` 判断是否需要参与其中的话题。
+- `<recent_messages>` 是本轮最早待处理消息之前的历史。`<pending_messages>` 从该消息开始按时间顺序展示对话。带有 `pending="true"` 的消息是本轮判断目标，其余消息和操作记录提供上下文。
+- 结合发言者和消息顺序，检查自己的发言是否已回答关键问题。
+- 关键问题已经答复，待处理消息只是表情、简短确认或缺乏明确含义的补充时，通常判定 `reply="false"`。有新的请求、关键信息或仍待回答的问题时，结合语境判断。
 - 对整批输出一次决策，允许只回应部分话题，也允许整体不回复；不要求逐条作答。
-- 历史消息只提供背景。特别注意自身刚刚的发言是否已覆盖待处理内容，避免重复回复。
 - 每条消息的 user_id 标识实际发言人，单个用户画像不代表整批消息的所有者。
 
 {relation_score_guide.strip() or RELATION_SCORE_GUIDE}
 
 ## 会话数据说明
 {ACCOUNT_TYPE_GUIDE}
-{SLANG_USAGE_GUIDE}
 {SESSION_NOTES_GUIDE}
 
 ## 状态与检索判定 (use_rag)

@@ -271,7 +271,7 @@ def test_memory_source_is_relative_to_current_session_and_kept_only_once(
 
 @pytest.mark.parametrize("decision", [False, True])
 def test_user_context_keeps_session_data_without_fixed_usage_instructions(decision):
-    message = MessageData(user_id="member", content="会话专属词")
+    message = MessageData(user_id="member", content="会话消息")
     data = {
         "recent_messages": [],
         "bot_status": Status(),
@@ -279,7 +279,6 @@ def test_user_context_keeps_session_data_without_fixed_usage_instructions(decisi
         "group_data": "",
         "group_profile": "会话自定义规则\n保留这段数据",
         "memos": [Memo("memo-id", "会话备忘数据", "2026-11-18 12:00:00", 4800)],
-        "slang_entries": [{"term": "会话专属词", "description": "本会话词汇解释"}],
     }
     if decision:
         prompt = build_decision_prompt(**data, pending_messages=[message])
@@ -304,11 +303,9 @@ def test_user_context_keeps_session_data_without_fixed_usage_instructions(decisi
     assert root.find("memos/memo").text == "会话备忘数据"
     assert root.find("memos/memo").get("remaining") == "1 h"
     assert root.find("memos/rule") is None
-    assert root.find("slang/term").text == "本会话词汇解释"
     assert root.find("memory_usage_rules") is None
     for rule in (
         "记录你想在期限内留意的计划",
-        "以下词条仅供理解对话",
         "非本会话互动记录若可能涉及隐私",
         "这些记忆若可能涉及隐私",
         "get_message_context",
@@ -414,7 +411,6 @@ async def test_decision_passes_memories_and_all_pending_speaker_profiles(monkeyp
         ),
         db=SimpleNamespace(
             update_message_decision=AsyncMock(),
-            slang_repo=SimpleNamespace(get_entries=AsyncMock(return_value=[])),
         ),
         call_llm=SimpleNamespace(
             call_llm_decision=AsyncMock(

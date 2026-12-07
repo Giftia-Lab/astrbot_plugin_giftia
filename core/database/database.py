@@ -25,7 +25,6 @@ from .repositories.kv_store import KVStoreRepository
 from .repositories.media_captions import MediaCaptionsRepository
 from .repositories.memories import MemoriesRepository
 from .repositories.memos import MemosRepository
-from .repositories.slang import SlangRepository
 from .repositories.stickers import StickersRepository
 from .repositories.token_usage import TokenUsageRepository
 from .schema import initialize_database
@@ -53,7 +52,6 @@ class Database(ProfileStoreMixin):
         )
         self.media_captions_repo = MediaCaptionsRepository(conn)
         self.memos_repo = MemosRepository(conn)
-        self.slang_repo = SlangRepository(conn)
         self.bot_status_repo = BotStatusRepository(conn)
         self.memories_repo = MemoriesRepository(conn)
         self.kv_store_repo = KVStoreRepository(conn)

@@ -460,6 +460,17 @@ class XmlParse:
                         SetCallNameRequest(user_id=user_id, name=name)
                     )
 
+                elif tag_name == "user_preference":
+                    if child.find(True, recursive=False) is not None:
+                        continue
+                    result.user_preference_actions.append(
+                        {
+                            "action": self._attr_str(child, "action").strip().lower(),
+                            "user_id": self._attr_str(child, "user_id").strip(),
+                            "content": child.get_text().strip(),
+                        }
+                    )
+
                 elif tag_name == "set_avatar":
                     result.set_avatars.append(
                         (
@@ -496,15 +507,6 @@ class XmlParse:
                                 v_clean = v.strip().strip("\"'")
                                 if k_clean:
                                     result.set_custom_status[k_clean] = v_clean
-
-                elif tag_name == "slang":
-                    result.slang_actions.append(
-                        {
-                            "action": self._attr_str(child, "action", ""),
-                            "term": self._attr_str(child, "term", ""),
-                            "description": child.get_text().strip(),
-                        }
-                    )
 
                 elif tag_name == "tool_call":
                     tool_name = self._attr_str(child, "name", "")
@@ -623,7 +625,9 @@ class XmlParse:
             if open_tag is None:
                 return
             inner_text = xml_str[open_content_start_pos:content_end_pos]
-            if open_tag == "message" and len(inner_text.strip()) > 50:
+            if open_tag == "user_preference" or (
+                open_tag == "message" and len(inner_text.strip()) > 50
+            ):
                 # 只将起始的 '<' 转义为 '&lt;'，精准使开标签失效，避免损坏属性内容
                 tag_str = result[open_tag_pos_in_result]
                 if tag_str.startswith("<"):

@@ -319,6 +319,109 @@ async def test_ready_reply_sends_every_segment_before_captioning_images(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("verdict", [True, False])
+async def test_new_images_are_stored_without_captioning_during_draft_and_review(
+    runtime, monkeypatch, tmp_path, verdict
+):
+    plugin, manager = runtime.plugin, runtime.manager
+    originals = {}
+    for name, color in [("during-draft", "red"), ("during-review", "blue")]:
+        with BytesIO() as buffer:
+            PILImage.new("RGB", (2, 2), color).save(buffer, "PNG")
+            originals[f"https://example.com/{name}.png"] = buffer.getvalue()
+    monkeypatch.setattr(StarTools, "get_data_dir", lambda _: tmp_path)
+    http = SimpleNamespace(
+        download_media=AsyncMock(side_effect=originals.__getitem__),
+        handle_image=HttpManager.handle_image,
+    )
+    plugin.call_llm.plugin = plugin
+    plugin.message_parser = MessageParser(
+        plugin.data_cache, http, True, True, plugin.call_llm
+    )
+    plugin.data_cache.observe_group_metadata = AsyncMock()
+    plugin.data_cache.initialize_user_profile = AsyncMock()
+    plugin.emoji_manager.has_sticker = AsyncMock(return_value=False)
+    del manager.reply_pipeline.media_captioner.get_cached_media_captions
+    plugin.active_reply_counters["bot:group"] = 1
+    manager.decision_engine.evaluate_decision.side_effect = [
+        (True, None, None, None),
+        (False, None, None, None),
+    ]
+
+    def image_event(name):
+        message = AstrBotMessage()
+        message.type = MessageType.GROUP_MESSAGE
+        message.group_id = "group"
+        message.self_id = "self"
+        message.sender = MessageMember("other", "Other")
+        message.message_id = name
+        message.message = [Image.fromURL(f"https://example.com/{name}.png")]
+        return AstrMessageEvent(
+            "", message, PlatformMetadata("test", "", "adapter"), "group"
+        )
+
+    drafting, finish_draft = asyncio.Event(), asyncio.Event()
+    reviewing, finish_review = asyncio.Event(), asyncio.Event()
+    operations = []
+
+    async def generate(**kwargs):
+        drafting.set()
+        await finish_draft.wait()
+        return XmlLlmResult(msg_chains=[[Plain("draft")]])
+
+    async def review(**kwargs):
+        operations.append("review")
+        reviewing.set()
+        await finish_review.wait()
+        return verdict
+
+    async def caption(*args, **kwargs):
+        operations.append("caption")
+        return MediaCaption(caption="Generated caption")
+
+    async def dispatch(**kwargs):
+        operations.append("send")
+
+    plugin.call_llm.call_llm_reply.side_effect = generate
+    plugin.call_llm.call_llm_reply_review.side_effect = review
+    plugin.call_llm.call_llm_image_caption = AsyncMock(side_effect=caption)
+    manager.action_dispatcher.dispatch_actions.side_effect = dispatch
+
+    await runtime.send("seed")
+    try:
+        await asyncio.wait_for(drafting.wait(), 2)
+        await asyncio.wait_for(manager.job(image_event("during-draft")), 2)
+        plugin.call_llm.call_llm_image_caption.assert_not_awaited()
+
+        finish_draft.set()
+        await asyncio.wait_for(reviewing.wait(), 2)
+        prompt = plugin.call_llm.call_llm_reply_review.await_args.kwargs["user_prompt"]
+        root = fromstring(f"<root>{prompt}</root>")
+        [message] = root.findall("new_messages/message")
+        media_id = xxh3_64_hexdigest(originals["https://example.com/during-draft.png"])
+        assert message.get("message_id") == "during-draft"
+        assert f"[图片:{media_id}]" in message.text
+        assert "Generated caption" not in message.text
+
+        await asyncio.wait_for(manager.job(image_event("during-review")), 2)
+        plugin.call_llm.call_llm_image_caption.assert_not_awaited()
+    finally:
+        finish_draft.set()
+        finish_review.set()
+        await runtime.drain()
+
+    assert operations == [
+        "review",
+        *(["send"] if verdict else []),
+        "caption",
+        "caption",
+    ]
+    for original in originals.values():
+        media = await plugin.db.get_media_caption_by_hash(xxh3_64_hexdigest(original))
+        assert media.is_captioned and media.caption == "Generated caption"
+
+
+@pytest.mark.asyncio
 async def test_spoken_thought_is_private_and_survives_a_new_status(runtime):
     plugin = runtime.plugin
     plugin.get_bot_config = plugin.bot_map.get
@@ -536,7 +639,8 @@ async def test_small_reply_window_keeps_twelve_decision_history_messages(runtime
     await runtime.drain()
     decision = runtime.manager.decision_engine.evaluate_decision.call_args.kwargs
     assert [msg.message_id for msg in decision["recent_messages"]] == [
-        f"history-{index}" for index in range(18, 30)
+        *(f"history-{index}" for index in range(18, 30)),
+        "wake",
     ]
     prompt = runtime.plugin.call_llm.call_llm_reply.call_args.kwargs["user_prompt"]
     root = fromstring(f"<context>{prompt}</context>")
@@ -591,7 +695,8 @@ async def test_large_backlog_preserves_decision_history_and_all_bounded_reply_ta
     await runtime.drain()
     decisions = runtime.manager.decision_engine.evaluate_decision.call_args_list
     assert [msg.message_id for msg in decisions[0].kwargs["recent_messages"]] == [
-        f"history-{index}" for index in range(18, 30)
+        *(f"history-{index}" for index in range(18, 30)),
+        *(f"queued-{index}" for index in range(5)),
     ]
     targets = []
     for call in runtime.plugin.call_llm.call_llm_reply.call_args_list:

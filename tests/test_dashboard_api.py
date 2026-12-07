@@ -67,7 +67,7 @@ async def test_dashboard_nav_config_flow(dashboard_api_fixture):
         # 3. POST valid config
         new_config = [
             {"id": "chat-history", "pinned": True},
-            {"id": "slang", "pinned": True},
+            {"id": "memories", "pinned": True},
             {"id": "bots", "pinned": False},
         ]
         save_res = await client.post("/settings/nav_config", json={"config": new_config})

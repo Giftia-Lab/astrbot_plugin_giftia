@@ -31,6 +31,36 @@ async def shared_runtime(tmp_path, monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_concurrent_preference_appends_apply_the_limit_to_the_saved_text(
+    shared_runtime,
+):
+    db = shared_runtime.db
+    prefix = "甲" * 118
+    await db.write_user_preference("bot", "group-a", "user", "update", prefix)
+    other_db = await Database.connect()
+    try:
+        results = await asyncio.gather(
+            db.write_user_preference("bot", "group-a", "user", "add", "乙"),
+            other_db.write_user_preference("bot", "group-b", "user", "add", "丙"),
+            return_exceptions=True,
+        )
+        assert results.count(None) == 1
+        rejection = next(result for result in results if result is not None)
+        assert isinstance(rejection, ValueError) and "120" in str(rejection)
+        record = await db.get_user_profile_record("bot", "group-a", "user")
+        assert record["interaction_preference"] in (prefix + "\n乙", prefix + "\n丙")
+        with pytest.raises(ValueError, match="120"):
+            await db.write_user_preference(
+                "bot", "group-a", "user", "update", "长" * 121
+            )
+        assert (await db.get_user_profile_record("bot", "group-a", "user"))[
+            "interaction_preference"
+        ] == record["interaction_preference"]
+    finally:
+        await other_db.close()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("bases", [(10, 20), (-7, -3)])
 @pytest.mark.parametrize("named_rows", [True, False])
 async def test_legacy_migration_merges_profiles_and_preserves_every_source_record(

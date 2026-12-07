@@ -1,7 +1,8 @@
 """Complete latest SQLite schema for fresh databases.
 
-Update these definitions whenever the schema changes and append the corresponding
-numbered upgrade in migrations.py. Released migration baselines remain frozen.
+Update these definitions whenever the schema changes. Changes to existing tables
+require a numbered upgrade in migrations.py. Released migration baselines remain
+frozen, and existing databases retain the retired slang table.
 """
 
 import aiosqlite
@@ -18,18 +19,6 @@ TABLE_DEFINITIONS = (
         refreshed_at REAL NOT NULL,
         onebot_snapshot TEXT,
         PRIMARY KEY (bot_name, group_id)
-    )
-    """,
-    """
-    CREATE TABLE IF NOT EXISTS slang (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        bot_name TEXT NOT NULL,
-        group_or_user_id TEXT NOT NULL,
-        term TEXT NOT NULL COLLATE BINARY,
-        description TEXT NOT NULL,
-        created_at TEXT NOT NULL,
-        updated_at TEXT NOT NULL,
-        UNIQUE(bot_name, group_or_user_id, term)
     )
     """,
     """
@@ -128,6 +117,7 @@ TABLE_DEFINITIONS = (
         agreements TEXT,
         extra TEXT,
         avatar_description TEXT,
+        interaction_preference TEXT NOT NULL DEFAULT '',
         base_relation INTEGER NOT NULL DEFAULT 0,
         title TEXT,
         attitude_evaluated_change_id INTEGER NOT NULL DEFAULT 0,

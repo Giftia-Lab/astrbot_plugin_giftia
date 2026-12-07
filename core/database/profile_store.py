@@ -1,7 +1,7 @@
 import json
 from datetime import datetime
 
-from ..utils.schemas import ACCOUNT_TYPE_LABELS
+from ..utils.schemas import ACCOUNT_TYPE_LABELS, USER_PREFERENCE_MAX_LENGTH
 from .operations import serialized_operation
 from .relation_history_store import RelationHistoryStoreMixin
 from .utils import parse_aliases
@@ -518,6 +518,7 @@ class ProfileStoreMixin(RelationHistoryStoreMixin):
                 up.agreements,
                 up.extra,
                 up.avatar_description,
+                up.interaction_preference,
                 up.title
             FROM profiles up
             WHERE up.user_id = ? AND up.bot_name = ?
@@ -806,6 +807,79 @@ class ProfileStoreMixin(RelationHistoryStoreMixin):
                     """,
                     (user_id, bot_name, group_or_user_id, stripped),
                 )
+        await self.conn.commit()
+
+    @serialized_operation
+    async def write_user_preference(
+        self,
+        bot_name: str,
+        group_or_user_id: str,
+        user_id: str,
+        action: str,
+        content: str,
+    ) -> None:
+        """Append to or replace a user's shared interaction preference.
+
+        Args:
+            bot_name: Bot owning the profile.
+            group_or_user_id: Conversation where the user spoke.
+            user_id: User whose preference is being written.
+            action: The add or update operation.
+            content: Text to write. An empty update clears the preference.
+
+        Raises:
+            ValueError: The action, text, or resulting length is invalid.
+        """
+        content = content.strip()
+        if action not in ("add", "update"):
+            raise ValueError("交流偏好仅支持 add 和 update")
+        append = action == "add"
+        if append and not content:
+            raise ValueError("追加的交流偏好不能为空")
+        if "\x00" in content:
+            raise ValueError("交流偏好包含无效字符")
+        limit_error = (
+            f"交流偏好最多 {USER_PREFERENCE_MAX_LENGTH} 字，请用 update 合并精简"
+        )
+        if len(content) > USER_PREFERENCE_MAX_LENGTH:
+            raise ValueError(limit_error)
+
+        update_time = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        async with self.conn.execute(
+            """
+            INSERT INTO user_profiles
+                (bot_name, user_id, interaction_preference, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(user_id, bot_name) DO UPDATE SET
+                interaction_preference=CASE
+                    WHEN ? AND user_profiles.interaction_preference != ''
+                    THEN user_profiles.interaction_preference || char(10) || excluded.interaction_preference
+                    ELSE excluded.interaction_preference
+                END,
+                updated_at=excluded.updated_at
+            WHERE NOT ? OR user_profiles.interaction_preference = ''
+                OR length(user_profiles.interaction_preference) + 1 + ? <= ?
+            """,
+            (
+                bot_name,
+                user_id,
+                content,
+                update_time,
+                update_time,
+                append,
+                append,
+                len(content),
+                USER_PREFERENCE_MAX_LENGTH,
+            ),
+        ) as cursor:
+            if cursor.rowcount == 0:
+                raise ValueError(limit_error)
+        if group_or_user_id:
+            await self.conn.execute(
+                "INSERT OR IGNORE INTO user_profile_sessions "
+                "(bot_name, group_or_user_id, user_id) VALUES (?, ?, ?)",
+                (bot_name, group_or_user_id, user_id),
+            )
         await self.conn.commit()
 
     @serialized_operation

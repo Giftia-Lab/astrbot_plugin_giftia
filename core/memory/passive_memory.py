@@ -1,6 +1,9 @@
 import asyncio
 import json
 
+from apscheduler.triggers.interval import IntervalTrigger
+
+from ..conversation.context_window import session_idle_seconds
 from ..utils.reply_timing import measure_recall
 from .atomic import memory_metadata
 from .passive_tasks import PassiveSummaryTaskMixin
@@ -44,7 +47,7 @@ class PassiveMemoryManager(PassiveSummaryTaskMixin):
         self.plugin.task_manager.add_job(
             task_id="system_memory_maintenance",
             func_name="memory_maintenance",
-            time_expr="*/5 * * * *",
+            time_expr=IntervalTrigger(seconds=session_idle_seconds(self.plugin)),
         )
 
     async def close(self) -> None:

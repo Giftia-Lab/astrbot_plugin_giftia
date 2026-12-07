@@ -5,6 +5,24 @@ from dataclasses import dataclass
 from ..utils.schemas import MessageData
 
 
+def session_idle_seconds(plugin) -> int:
+    """Read the shared limit for idle expiry and maintenance.
+
+    Args:
+        plugin: Giftia instance owning the message history settings.
+
+    Returns:
+        The configured duration in seconds, with a minimum of one minute.
+    """
+    default_minutes = 5
+    try:
+        history = (getattr(plugin, "conf", None) or {}).get("msg_history") or {}
+        minutes = int(history.get("session_idle_minutes", default_minutes))
+    except (AttributeError, OverflowError, TypeError, ValueError):
+        minutes = default_minutes
+    return max(1, minutes) * 60
+
+
 @dataclass
 class ContextWindow:
     """Keep one active conversation's original history anchor."""
@@ -45,7 +63,7 @@ class ContextWindows:
         window = self.windows.get(key)
         if (
             window
-            and now - window.last_activity >= 300
+            and now - window.last_activity >= session_idle_seconds(self.plugin)
             and not self.is_busy(bot_name, session_id)
         ):
             self.close(bot_name, session_id)
@@ -89,7 +107,10 @@ class ContextWindows:
         if window is None:
             return False
         now = time.monotonic()
-        if now - window.last_activity >= 300 and not self.is_busy(bot_name, session_id):
+        idle_seconds = session_idle_seconds(self.plugin)
+        if now - window.last_activity >= idle_seconds and not self.is_busy(
+            bot_name, session_id
+        ):
             self.close(bot_name, session_id)
             self.plugin.active_reply_counters[f"{bot_name}:{session_id}"] = 0
             return True

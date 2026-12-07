@@ -248,7 +248,7 @@ class GetMessageContextTool(FunctionTool):
 class SearchUserProfileTool(FunctionTool):
     plugin: Any = None
     name: str = "search_user_profile"
-    description: str = "按用户ID、任一会话称呼或头像描述搜索当前机器人的成员画像，也可通过当前会话昵称和外号定位；展示账号类型及各会话全部称呼并标注非本会话来源，分页查看跨群共享的互动评价历史，非本群记录标注来源。"
+    description: str = "按用户ID、任一会话称呼或头像描述搜索成员画像，也可通过当前会话昵称和外号定位；展示账号类型及各会话全部称呼并标注非本会话来源，分页查看跨群共享的互动评价历史。"
     parameters: dict = field(
         default_factory=lambda: {
             "type": "object",

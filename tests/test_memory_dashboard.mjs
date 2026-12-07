@@ -40,6 +40,7 @@ globalThis.window = {};
 await import('../pages/giftia_dashboard/js/utils.js');
 const { state } = await import('../pages/giftia_dashboard/js/modules/state.js');
 const { getScopedFilterParams, populateSessionSelect, refreshScopedFilters } = await import('../pages/giftia_dashboard/js/modules/filters.js');
+const { sanitizeNavConfig } = await import('../pages/giftia_dashboard/js/modules/nav_manager.js');
 const { loadMemories, renderMemories } = await import('../pages/giftia_dashboard/js/modules/render/memories.js');
 const { renderChatHistory } = await import('../pages/giftia_dashboard/js/modules/render/history.js');
 const { renderRelationChanges } = await import('../pages/giftia_dashboard/js/modules/render/relation_history.js');
@@ -74,6 +75,17 @@ beforeEach(() => {
         loadMemories: async () => {},
         loadUserProfiles: async () => {}
     };
+});
+
+test('saved navigation keeps the memory tab and drops the retired slang tab', () => {
+    const saved = [
+        { id: 'memories', pinned: false },
+        { id: 'slang', pinned: true },
+        { id: 'chat-history', pinned: true },
+    ];
+    const config = sanitizeNavConfig(saved);
+    assert.deepEqual(config.slice(0, 2), [saved[0], saved[2]]);
+    assert.ok(config.every(item => item.id !== 'slang'));
 });
 
 test('session labels preserve raw filter IDs and unknown-name fallback', () => {
