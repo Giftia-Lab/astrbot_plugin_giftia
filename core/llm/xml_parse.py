@@ -1,7 +1,6 @@
 import ast
 import json
 import re
-from xml.etree.ElementTree import ParseError, fromstring
 from xml.sax.saxutils import escape, unescape
 
 from bs4 import BeautifulSoup
@@ -17,12 +16,13 @@ from ..utils.emoji_manager import EmojiManager
 from ..utils.meme_manager_client import MemeManagerClient
 from ..utils.schemas import (
     FLAT_CLOSABLE_TAGS,
+    XML_ACTIONS,
     Decision,
     SetCallNameRequest,
     TTSRequest,
     XmlLlmResult,
 )
-from .xml_actions import INTERACTION_TAGS, XML_ACTIONS
+from .xml_actions import INTERACTION_TAGS
 
 
 class XmlParse:
@@ -145,34 +145,73 @@ class XmlParse:
             return None
 
     @classmethod
-    def _normalize_interaction(cls, node: Tag) -> str | None:
-        """Validate a grouped action and return its existing decoder tag."""
-        action = cls._attr_str(node, "action").strip().lower()
-        spec = XML_ACTIONS.get(action)
-        if spec is None or spec.tag != node.name or node.find(True) is not None:
-            return None
-        target = "user_id" if node.name == "user_op" else "message_id"
-        target_id = cls._attr_str(node, target).strip()
-        if not target_id or bool(node.get_text().strip()) != spec.requires_text:
-            return None
+    def _decode_interaction(
+        cls, node: Tag, session_id: str, result: XmlLlmResult
+    ) -> bool:
+        """Validate a direct action tag before adding it to the reply."""
+        name = node.name
+        spec = XML_ACTIONS[name]
+        target = cls._attr_str(node, spec.target).strip()
+        text = node.get_text().strip()
+        if (
+            not target
+            or bool(text) != spec.requires_text
+            or node.find(True) is not None
+        ):
+            return False
 
-        # Keep routing local and never let a stray name override an explicit clear.
-        expected = {"action", target}
+        # Only the current session can supply routing information.
+        expected = {spec.target}
+        extra = ""
         if spec.extra:
             key, _ = spec.extra
             expected.add(key)
-            value = cls._attr_str(node, key).strip()
-            if not value.isdecimal():
-                return None
-            if key == "count" and not (len(value) <= 2 and 1 <= int(value) <= 50):
-                return None
-            node[key] = value
+            extra = cls._attr_str(node, key).strip()
+            if not extra.isdecimal():
+                return False
+            if key == "count" and not (len(extra) <= 2 and 1 <= int(extra) <= 50):
+                return False
         if node.attrs.keys() != expected:
-            return None
-        node[target] = target_id
-        if spec.dispatch_tag == "user_preference":
-            node["action"] = "add" if action == "add_pref" else "update"
-        return spec.dispatch_tag
+            return False
+
+        if name in ("block", "unblock"):
+            result.user_block_actions.append((f"{name}_user", target))
+        elif name in ("set_name", "clear_name"):
+            result.set_call_names.append(SetCallNameRequest(user_id=target, name=text))
+        elif name in ("add_pref", "set_pref", "clear_pref"):
+            result.user_preference_actions.append(
+                {
+                    "action": "add" if name == "add_pref" else "update",
+                    "user_id": target,
+                    "content": text,
+                }
+            )
+        elif name == "set_avatar":
+            result.set_avatars.append((target, text))
+        elif name == "react":
+            result.emoji_ids.append((target, extra))
+            result.output_order.append(("emoji_like", len(result.emoji_ids) - 1))
+        elif name == "repeat":
+            result.repeat_message_ids.append(target)
+            result.output_order.append((name, len(result.repeat_message_ids) - 1))
+        elif name == "delete":
+            result.delete_message_ids.append(target)
+            result.output_order.append((name, len(result.delete_message_ids) - 1))
+        elif name == "like":
+            result.likes.append((target, extra))
+            result.output_order.append((name, len(result.likes) - 1))
+        elif name == "poke":
+            result.poke.append((session_id, target))
+            result.output_order.append((name, len(result.poke) - 1))
+        elif name == "ban":
+            result.ban.append((session_id, target, extra))
+            result.output_order.append((name, len(result.ban) - 1))
+        elif name == "kick":
+            result.kick.append((session_id, target))
+            result.output_order.append((name, len(result.kick) - 1))
+        else:
+            return False
+        return True
 
     async def decode_llm_xml(
         self,
@@ -189,8 +228,7 @@ class XmlParse:
             group_or_user_id: Conversation used to resolve media.
             require_reply_tags: Reject output without recognized reply tags when
                 invalid-output fallback is configured.
-            allowed_interactions: Interaction handlers enabled for this reply,
-                applied to both grouped and individual tags.
+            allowed_interactions: Action names enabled for this reply.
 
         Returns:
             Parsed reply, or None on failure or missing required reply tags.
@@ -209,17 +247,14 @@ class XmlParse:
             has_reply_tags = False
             for child in root.find_all(recursive=False):
                 tag_name = child.name
-                if tag_name in ("user_op", "msg_op"):
-                    tag_name = self._normalize_interaction(child)
-                    if not tag_name:
-                        continue
-                if (
-                    tag_name in INTERACTION_TAGS
-                    and tag_name not in allowed_interactions
-                ):
-                    continue
 
-                if tag_name == "status":
+                if tag_name in XML_ACTIONS:
+                    if (
+                        tag_name not in allowed_interactions
+                        or not self._decode_interaction(child, group_or_user_id, result)
+                    ):
+                        continue
+                elif tag_name == "status":
                     result.status.memory_pinned = (
                         self._attr_str(child, "pin", "").strip().lower() == "true"
                     )
@@ -383,145 +418,9 @@ class XmlParse:
                         logger.error(
                             f"Image组件缺少url/src属性: {child.attrs}, xml_str: {xml_str[:1000]}"
                         )
-                elif tag_name == "emoji_like":
-                    if self._attr_str(child, "message_id", "") and self._attr_str(
-                        child, "emoji_id", ""
-                    ):
-                        result.emoji_ids.append(
-                            (
-                                self._attr_str(child, "message_id", ""),
-                                self._attr_str(child, "emoji_id", ""),
-                            )
-                        )
-                        result.output_order.append(
-                            ("emoji_like", len(result.emoji_ids) - 1)
-                        )
-                    else:
-                        logger.error(
-                            f"贴表情数据不完整: {child.attrs}, xml_str: {xml_str[:1000]}"
-                        )
-
-                elif tag_name == "delete":
-                    msg_id = self._attr_str(child, "message_id", "") or child.get_text(
-                        strip=True
-                    )
-                    if msg_id:
-                        result.delete_message_ids.append(msg_id)
-                        result.output_order.append(
-                            ("delete", len(result.delete_message_ids) - 1)
-                        )
-
-                elif tag_name == "repeat":
-                    msg_id = self._attr_str(child, "message_id", "") or child.get_text(
-                        strip=True
-                    )
-                    if msg_id:
-                        result.repeat_message_ids.append(msg_id)
-                        result.output_order.append(
-                            ("repeat", len(result.repeat_message_ids) - 1)
-                        )
-                    else:
-                        logger.error(
-                            f"复读标签缺少message_id属性: {child.attrs}, xml_str: {xml_str[:1000]}"
-                        )
-
-                elif tag_name == "like":
-                    if self._attr_str(child, "user_id", "") and self._attr_str(
-                        child, "count", ""
-                    ):
-                        result.likes.append(
-                            (
-                                self._attr_str(child, "user_id", ""),
-                                self._attr_str(child, "count", ""),
-                            )
-                        )
-                        result.output_order.append(("like", len(result.likes) - 1))
-                    else:
-                        logger.error(
-                            f"点赞标签数据不完整: {child.attrs}, xml_str: {xml_str[:1000]}"
-                        )
-
-                elif tag_name == "poke":
-                    if self._attr_str(child, "user_id", ""):
-                        result.poke.append(
-                            (
-                                self._attr_str(child, "group_id", "")
-                                or group_or_user_id,
-                                self._attr_str(child, "user_id", ""),
-                            )
-                        )
-                        result.output_order.append(("poke", len(result.poke) - 1))
-                    else:
-                        logger.error(
-                            f"戳一戳标签数据不完整: {child.attrs}, xml_str: {xml_str[:1000]}"
-                        )
-
-                elif tag_name == "ban":
-                    if self._attr_str(child, "user_id", ""):
-                        result.ban.append(
-                            (
-                                self._attr_str(child, "group_id", "")
-                                or group_or_user_id,
-                                self._attr_str(child, "user_id", ""),
-                                self._attr_str(child, "duration", ""),
-                            )
-                        )
-                        result.output_order.append(("ban", len(result.ban) - 1))
-                    else:
-                        logger.error(
-                            f"禁言标签数据不完整: {child.attrs}, xml_str: {xml_str[:1000]}"
-                        )
-
-                elif tag_name == "kick":
-                    if self._attr_str(child, "user_id", ""):
-                        result.kick.append(
-                            (
-                                self._attr_str(child, "group_id", "")
-                                or group_or_user_id,
-                                self._attr_str(child, "user_id", ""),
-                            )
-                        )
-                        result.output_order.append(("kick", len(result.kick) - 1))
-                    else:
-                        logger.error(
-                            f"踢人标签数据不完整: {child.attrs}, xml_str: {xml_str[:1000]}"
-                        )
-
-                elif tag_name in ("block_user", "unblock_user"):
-                    result.user_block_actions.append(
-                        (tag_name, self._attr_str(child, "user_id", "").strip())
-                    )
 
                 elif tag_name == "leave":
                     result.leave.append(group_or_user_id)
-
-                elif tag_name == "set_call_name":
-                    user_id = self._attr_str(child, "user_id", "").strip()
-                    name = self._attr_str(child, "name", "").strip()
-                    if not name:
-                        name = child.get_text(strip=True)
-                    result.set_call_names.append(
-                        SetCallNameRequest(user_id=user_id, name=name)
-                    )
-
-                elif tag_name == "user_preference":
-                    if child.find(True, recursive=False) is not None:
-                        continue
-                    result.user_preference_actions.append(
-                        {
-                            "action": self._attr_str(child, "action").strip().lower(),
-                            "user_id": self._attr_str(child, "user_id").strip(),
-                            "content": child.get_text().strip(),
-                        }
-                    )
-
-                elif tag_name == "set_avatar":
-                    result.set_avatars.append(
-                        (
-                            self._attr_str(child, "user_id", "").strip(),
-                            child.get_text().strip(),
-                        )
-                    )
 
                 elif tag_name == "set_status":
                     key = (
@@ -655,72 +554,43 @@ class XmlParse:
         Returns:
             The processed XML string with properly closed tags.
         """
-        # The sibling repair below would lift a nested action out of a message
-        # or an invalid profile value. Keep explicit nesting when it is intact.
-        if "<user_op" in xml_str or "<msg_op" in xml_str:
-            try:
-                fromstring(f"<root>{xml_str}</root>")
-            except ParseError:
-                pass
-            else:
-                return xml_str
+        pattern = (
+            r"<\s*(/?)\s*("
+            + "|".join(FLAT_CLOSABLE_TAGS)
+            + r")(?=[\s/>])[^>]*?(/?)\s*>"
+        )
+        matches = list(re.finditer(pattern, xml_str))
 
-        flat_tags = FLAT_CLOSABLE_TAGS
-        pattern = r"<\s*(/?)\s*(" + "|".join(flat_tags) + r")\b([^>]*?)(/?)\s*>"
+        # Repair only unmatched openings. Closing a paired container early
+        # would promote actions inside a message or profile to top-level actions.
+        openings: dict[str, list[int]] = {}
+        for index, match in enumerate(matches):
+            closing, name, self_closing = match.groups()
+            if closing:
+                if openings.get(name):
+                    openings[name].pop()
+            elif not self_closing:
+                openings.setdefault(name, []).append(index)
 
         result = []
-        open_tag = None
-        open_tag_pos_in_result = None
-        open_content_start_pos = 0
-        last_end = 0
-
-        def _finalize_open_tag(content_end_pos: int) -> None:
-            nonlocal open_tag, open_tag_pos_in_result
-            if open_tag is None:
-                return
-            inner_text = xml_str[open_content_start_pos:content_end_pos]
-            if open_tag in ("user_preference", "user_op", "msg_op") or (
-                open_tag == "message" and len(inner_text.strip()) > 50
+        cursor = 0
+        for index in sorted(i for stack in openings.values() for i in stack):
+            match = matches[index]
+            name = match.group(2)
+            end = (
+                matches[index + 1].start() if index + 1 < len(matches) else len(xml_str)
+            )
+            result.append(xml_str[cursor : match.start()])
+            if name in INTERACTION_TAGS or (
+                name == "message" and len(xml_str[match.end() : end].strip()) > 50
             ):
-                # 只将起始的 '<' 转义为 '&lt;'，精准使开标签失效，避免损坏属性内容
-                tag_str = result[open_tag_pos_in_result]
-                if tag_str.startswith("<"):
-                    result[open_tag_pos_in_result] = "&lt;" + tag_str[1:]
+                # Never turn an unfinished action into an executable one.
+                result.append("&lt;" + xml_str[match.start() + 1 : end])
             else:
-                result.append(f"</{open_tag}>")
-            open_tag = None
-            open_tag_pos_in_result = None
+                result.append(xml_str[match.start() : end] + f"</{name}>")
+            cursor = end
 
-        for match in re.finditer(pattern, xml_str):
-            is_close = bool(match.group(1))
-            tag_name = match.group(2)
-            is_self_closing = bool(match.group(4))
-            start, end = match.span()
-
-            result.append(xml_str[last_end:start])
-
-            if is_close:
-                if open_tag == tag_name:
-                    result.append(match.group(0))
-                    open_tag = None
-                    open_tag_pos_in_result = None
-                else:
-                    result.append(match.group(0))
-            elif is_self_closing:
-                _finalize_open_tag(start)
-                result.append(match.group(0))
-            else:
-                _finalize_open_tag(start)
-                open_tag = tag_name
-                open_tag_pos_in_result = len(result)
-                open_content_start_pos = end
-                result.append(match.group(0))
-
-            last_end = end
-
-        result.append(xml_str[last_end:])
-        _finalize_open_tag(len(xml_str))
-
+        result.append(xml_str[cursor:])
         return "".join(result)
 
     def preprocess_xml(self, xml_raw: str) -> str:
@@ -755,18 +625,6 @@ class XmlParse:
 
         clean_str = pattern_think.sub(escape_think, clean_str)
 
-        # # 模型用 Markdown 列表打草稿（比如以 * 或 1. 开头）
-        # lines = clean_str.split("\n")
-        # processed_lines = []
-        # for line in lines:
-        #     # 正则匹配：以 *、- 或数字加点开头（前面允许有空格）
-        #     if re.match(r"^\s*([\*\-]|\d+\.)\s+", line):
-        #         # 用 escape 把整行草稿变为安全的纯文本
-        #         line = escape(line)
-        #     processed_lines.append(line)
-
-        # clean_str = "\n".join(processed_lines)
-
         clean_str = clean_str.strip()
         if clean_str.startswith("<root>") and clean_str.endswith("</root>"):
             clean_str = clean_str[6:-7].strip()
@@ -782,17 +640,6 @@ class XmlParse:
         if isinstance(val, list):
             return val[0] if val else default
         return val if val is not None else default
-
-    @staticmethod
-    def _attr_int(tag: Tag, attr_name: str, default: int = 0) -> int:
-        """安全获取 BeautifulSoup 标签的整数属性"""
-        val_str = XmlParse._attr_str(tag, attr_name, "")
-        if not val_str:
-            return default
-        try:
-            return int(val_str)
-        except ValueError:
-            return default
 
     @staticmethod
     def _create_image_component(img_url: str) -> Image | None:

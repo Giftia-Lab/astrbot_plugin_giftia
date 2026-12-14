@@ -6,7 +6,7 @@ from core.database.data_cache import DataCache
 from core.llm.call_llm import CallLLM
 from core.llm.preset_prompts import build_xml_instructions
 from core.llm.xml_parse import XmlParse
-from core.utils.schemas import FeatureKey
+from core.utils.schemas import XML_ACTIONS, FeatureKey
 
 from astrbot.core.provider.entities import LLMResponse
 
@@ -121,32 +121,31 @@ async def test_official_qq_group_ban_follows_feature_config(runtime):
     event.bot.call_action.assert_not_awaited()
 
 
-def test_grouped_instructions_only_include_available_actions_and_arguments():
+def test_instructions_group_available_actions_by_parameters_without_examples():
     full = build_xml_instructions(None)
-    assert full.count("<user_op ") == 2 and full.count("<msg_op ") == 1
+    assert full.count("<动作名 ") == 3
+    assert '<动作名 user_id="用户ID"/>' in full
+    assert '<动作名 user_id="用户ID">纯文本</动作名>' in full
+    assert '<动作名 message_id="消息ID"/>' in full
     assert 'like 点赞名片（需 count="1-50"）' in full
     assert 'react 贴表情（需 emoji_id="表情ID"）' in full
     assert "常用表情 ID" in full and "120字" in full
     for tag in (
-        "poke",
-        "like",
+        *XML_ACTIONS,
+        "user_op",
+        "msg_op",
         "block_user",
         "unblock_user",
-        "ban",
-        "kick",
         "set_call_name",
         "user_preference",
-        "set_avatar",
         "emoji_like",
-        "repeat",
-        "delete",
     ):
         assert f"<{tag} " not in full
 
     avatar = build_xml_instructions([FeatureKey.SET_AVATAR])
-    assert avatar.count("<user_op ") == 1 and ">纯文本</user_op>" in avatar
-    assert "<msg_op " not in avatar and "交流偏好" not in avatar
-    assert "<user_op " not in build_xml_instructions([], allow_group_admin=False)
+    assert avatar.count("<动作名 ") == 1 and ">纯文本</动作名>" in avatar
+    assert "set_avatar " in avatar and "交流偏好" not in avatar
+    assert "<动作名 " not in build_xml_instructions([], allow_group_admin=False)
     official = build_xml_instructions(None, is_qq_official=True)
     assert "delete 撤回" in official
     for unavailable in ("poke ", "like ", "kick ", "react ", "repeat ", "常用表情 ID"):
@@ -154,13 +153,13 @@ def test_grouped_instructions_only_include_available_actions_and_arguments():
 
 
 @pytest.mark.asyncio
-async def test_reply_enforces_the_advertised_actions_for_both_syntaxes(runtime):
+async def test_reply_enforces_the_advertised_action_names(runtime):
     runtime.model.return_value = LLMResponse(
         "assistant",
         completion_text=(
-            '<user_op user_id="9" action="ban" duration="60"/><kick user_id="9"/>'
-            '<poke user_id="9"/><user_op user_id="9" action="clear_name"/>'
-            '<msg_op message_id="8" action="delete"/><message>ok</message>'
+            '<ban user_id="9" duration="60"/><kick user_id="9"/>'
+            '<poke user_id="9"/><clear_name user_id="9"/>'
+            '<delete message_id="8"/><message>ok</message>'
         ),
     )
     runtime.bot_config["enabled_interactive_features"] = [

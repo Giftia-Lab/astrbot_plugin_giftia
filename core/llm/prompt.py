@@ -9,6 +9,7 @@ from ..memory.atomic import memory_metadata
 from ..utils.relation_display import build_relation_display
 from ..utils.schemas import (
     ACCOUNT_TYPE_LABELS,
+    FeatureKey,
     MediaCaption,
     Memo,
     MessageData,
@@ -19,7 +20,19 @@ from ..utils.schemas import (
 )
 from .xml_actions import INTERACTION_TAGS
 
-_INTERACTION_LOG_PREFIXES = tuple(f"<{tag} " for tag in INTERACTION_TAGS | {"recall"})
+# Some dispatcher records use the feature key rather than the XML action name.
+_INTERACTION_LOG_PREFIXES = tuple(
+    f"<{tag} "
+    for tag in INTERACTION_TAGS
+    | {
+        FeatureKey.EMOJI_LIKE,
+        FeatureKey.SET_CALL_NAME,
+        FeatureKey.BLOCK_USER,
+        FeatureKey.USER_PREFERENCE,
+        "unblock_user",
+        "recall",
+    }
+)
 
 # 构造消息的XML标签的属性，属性按顺序添加。MessageData对象的属性若不在这或者值为空，将不添加该属性
 MSG_PROPS = [

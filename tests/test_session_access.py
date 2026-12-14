@@ -700,7 +700,7 @@ def test_user_block_tool_prompt_respects_feature_selection(runtime, official):
     prompt = build_xml_instructions(
         new_bot["enabled_interactive_features"], is_qq_official=official
     )
-    assert '<user_op user_id="用户ID" action="动作"/>' in prompt
+    assert '<动作名 user_id="用户ID"/>' in prompt
     assert "block 屏蔽" in prompt and "unblock 取消屏蔽" in prompt
     existing_bot = manager.normalize_bot_config(
         {"name": "existing", "enabled_interactive_features": [FeatureKey.POKE]}
@@ -723,7 +723,7 @@ async def test_user_block_tool_persists_and_skips_future_messages(
         event.get_group_id.return_value = ""
         event.unified_msg_origin = "adapter:FriendMessage:200"
     result = await XmlParse(None, None).decode_llm_xml(
-        '<block_user user_id="200" group_id="101" bot_name="other"/>',
+        '<block user_id="300" group_id="101" bot_name="other"/><block user_id="200"/>',
         event.get_group_id() or "200",
     )
     assert result is not None
@@ -760,7 +760,7 @@ async def test_user_block_tools_and_commands_share_the_same_list(
     runtime, event = interactive_runtime
     if not tool_blocks:
         _ = [c async for c in runtime.cmd_handler.block_user(event, "200")]
-    action = "block_user" if tool_blocks else "unblock_user"
+    action = "block" if tool_blocks else "unblock"
     result = await XmlParse(None, None).decode_llm_xml(
         f'<{action} user_id="200"/>', "100"
     )
@@ -846,8 +846,8 @@ async def test_legacy_positional_tool_calls_are_still_dispatched(interactive_run
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "first_tag",
-    ['<block_user user_id="200"/>', '<block_user user_id="200">'],
-    ids=["siblings", "missing-close-repaired"],
+    ['<block user_id="200"/>', '<block user_id="200"></block>'],
+    ids=["self-closing", "explicit-close"],
 )
 async def test_user_block_tool_preserves_action_order_and_other_blocks(
     interactive_runtime, first_tag
@@ -857,8 +857,7 @@ async def test_user_block_tool_preserves_action_order_and_other_blocks(
         "bot", "adapter:GroupMessage:101", "200", blocked=True
     )
     result = await XmlParse(None, None).decode_llm_xml(
-        first_tag + '<block_user user_id="opaque-USER_ID"/>'
-        '<unblock_user user_id="200"/>',
+        first_tag + '<block user_id="opaque-USER_ID"/><unblock user_id="200"/>',
         "100",
     )
     await runtime.chat_manager.action_dispatcher.dispatch_actions(
@@ -872,14 +871,14 @@ async def test_user_block_tool_preserves_action_order_and_other_blocks(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("action", ["block_user", "unblock_user"])
+@pytest.mark.parametrize("action", ["block", "unblock"])
 @pytest.mark.parametrize("failure", ["disabled", "save_failed"])
 async def test_user_block_tool_failure_preserves_live_and_persisted_access(
     interactive_runtime, monkeypatch, action, failure
 ):
     runtime, event = interactive_runtime
     manager = runtime.bot_config_manager
-    if action == "unblock_user":
+    if action == "unblock":
         manager.set_user_blocked("bot", event.unified_msg_origin, "200", blocked=True)
     if failure == "disabled":
         bots = manager.load_bots()
@@ -897,7 +896,7 @@ async def test_user_block_tool_failure_preserves_live_and_persisted_access(
     )
     assert manager.config_file.read_bytes() == before
     assert runtime.chat_manager.decision_engine.check_whitelists(event) is (
-        action == "block_user"
+        action == "block"
     )
     log = runtime.data_cache.add_message.await_args.args[2]
     assert "result='failed'" in log.content
@@ -906,7 +905,7 @@ async def test_user_block_tool_failure_preserves_live_and_persisted_access(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("action", ["block_user", "unblock_user"])
+@pytest.mark.parametrize("action", ["block", "unblock"])
 @pytest.mark.parametrize("user_id", ["", "  ", "200 201", "@200", "all"])
 async def test_user_block_tool_requires_one_explicit_target(
     interactive_runtime, action, user_id
@@ -921,6 +920,11 @@ async def test_user_block_tool_requires_one_explicit_target(
     )
     assert runtime.bot_config_manager.config_file.read_bytes() == before
     assert runtime.chat_manager.decision_engine.check_whitelists(event)
-    assert (
-        "result='failed'" in runtime.data_cache.add_message.await_args.args[2].content
-    )
+    if not user_id.strip():
+        assert not result.user_block_actions
+        runtime.data_cache.add_message.assert_not_awaited()
+    else:
+        assert (
+            "result='failed'"
+            in runtime.data_cache.add_message.await_args.args[2].content
+        )

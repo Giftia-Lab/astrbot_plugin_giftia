@@ -160,24 +160,8 @@ async def test_failed_memo_can_be_corrected_without_replaying_completed_actions(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "append,overwrite,clear",
-    [
-        (
-            '<user_preference action="add" user_id="alice">{}</user_preference>',
-            '<user_preference action="update" user_id="alice">{}</user_preference>',
-            '<user_preference action="update" user_id="alice"/>',
-        ),
-        (
-            '<user_op user_id="alice" action="add_pref">{}</user_op>',
-            '<user_op user_id="alice" action="set_pref">{}</user_op>',
-            '<user_op user_id="alice" action="clear_pref"/>',
-        ),
-    ],
-    ids=["legacy", "grouped"],
-)
 async def test_preference_actions_round_trip_through_reply_and_profile(
-    runtime, tmp_path, monkeypatch, append, overwrite, clear
+    runtime, tmp_path, monkeypatch
 ):
     monkeypatch.setattr(
         "astrbot.api.star.StarTools.get_data_dir", lambda *args: tmp_path
@@ -198,8 +182,10 @@ async def test_preference_actions_round_trip_through_reply_and_profile(
         )
         await cache.get_user_profile_record("bot", "group", "alice")
 
-        await runtime.run(append.format("少用 &lt;3"), **messages)
-        await runtime.run(append.format("聊剧情前先问进度"), **messages)
+        await runtime.run('<add_pref user_id="alice">少用 &lt;3</add_pref>', **messages)
+        await runtime.run(
+            '<add_pref user_id="alice">聊剧情前先问进度</add_pref>', **messages
+        )
         prompt_args = runtime.plugin.call_llm.call_llm_reply.call_args.kwargs
         assert "少用 &lt;3" in prompt_args["user_prompt"]
         record = await cache.get_user_profile_record("bot", "other-group", "alice")
@@ -215,11 +201,13 @@ async def test_preference_actions_round_trip_through_reply_and_profile(
         )
         assert "聊剧情前先问进度" not in decision
 
-        await runtime.run(overwrite.format("回答先给结论"), **messages)
+        await runtime.run(
+            '<set_pref user_id="alice">回答先给结论</set_pref>', **messages
+        )
         assert (await cache.get_user_profile_record("bot", "group", "alice"))[
             "interaction_preference"
         ] == "回答先给结论"
-        await runtime.run(clear, **messages)
+        await runtime.run('<clear_pref user_id="alice"/>', **messages)
         assert (await cache.get_user_profile_record("bot", "group", "alice"))[
             "interaction_preference"
         ] == ""
@@ -236,7 +224,7 @@ async def test_preference_action_checks_the_current_speaker_and_feature(
     if disabled:
         runtime.plugin.bot_map["bot"]["enabled_interactive_features"] = []
     user_id = "alice" if disabled else "bob"
-    action = f'<user_preference action="update" user_id="{user_id}"/>'
+    action = f'<clear_pref user_id="{user_id}"/>'
     chunks = await runtime.run(action, "<status/>", reply_messages=runtime.history[:1])
     runtime.plugin.db.write_user_preference.assert_not_awaited()
     expected = "未启用" if disabled else "本轮发言者"
@@ -244,14 +232,15 @@ async def test_preference_action_checks_the_current_speaker_and_feature(
     retry_prompt = runtime.plugin.call_llm.call_llm_reply.call_args.kwargs[
         "user_prompt"
     ]
-    assert "clear_pref" in retry_prompt and "<user_preference " not in retry_prompt
+    assert chunks[0].xml_tool_results[0]["name"] == "clear_pref"
+    assert "<clear_pref " in retry_prompt and "<user_op " not in retry_prompt
 
 
 @pytest.mark.asyncio
 async def test_unclosed_preference_update_does_not_become_a_clear():
     parser = XmlParse(None, None)
     result = await parser.decode_llm_xml(
-        '<user_preference action="update" user_id="alice">',
+        '<clear_pref user_id="alice">',
         "group",
         require_reply_tags=True,
     )

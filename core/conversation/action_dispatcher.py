@@ -903,11 +903,11 @@ class ActionDispatcher:
         )
         for operation in llm_result.user_preference_actions:
             action, user_id = operation["action"], operation["user_id"]
-            public_action = {
-                "add": "add_pref",
-                "update": "set_pref" if operation["content"] else "clear_pref",
-            }.get(action, action)
-            tag = f"<user_op user_id={quoteattr(user_id)} action={quoteattr(public_action)}"
+            if action == "add":
+                public_action = "add_pref"
+            else:
+                public_action = "set_pref" if operation["content"] else "clear_pref"
+            tag = f"<{public_action} user_id={quoteattr(user_id)}"
             try:
                 if not self._interactive_feature_enabled(
                     FeatureKey.USER_PREFERENCE, bot_conf
@@ -925,7 +925,9 @@ class ActionDispatcher:
                 self.plugin.data_cache.invalidate_user_profile(bot_name, user_id)
             except ValueError as error:
                 log = f"{tag} result='failed' reason={quoteattr(str(error))}/>"
-                llm_result.xml_tool_results.append({"name": "user_op", "results": log})
+                llm_result.xml_tool_results.append(
+                    {"name": public_action, "results": log}
+                )
             except Exception:
                 logger.exception(
                     "[Giftia] Failed to save interaction preference for %s", user_id

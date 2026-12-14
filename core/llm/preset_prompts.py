@@ -4,11 +4,11 @@ from ..tts.constants import (
     MINIMAX_TONE_TAGS,
     SUPPORTED_PROVIDER_TYPES,
 )
-from ..utils.schemas import USER_PREFERENCE_MAX_LENGTH, FeatureKey
+from ..utils.schemas import FeatureKey
 from .xml_actions import (
     UNSUPPORTED_QQ_OFFICIAL_FEATURES,
-    XML_ACTIONS,
     allowed_interaction_tags,
+    build_interaction_instructions,
 )
 
 RELATION_SCORE_GUIDE = (
@@ -216,49 +216,12 @@ def build_xml_instructions(
     ]
 
     # 2. 动态生成的互动标签说明
-    interactive_lines = []
-
     allowed = allowed_interaction_tags(
         enabled_features,
         is_qq_official=is_qq_official,
         allow_group_admin=allow_group_admin,
     )
-    for tag, requires_text, template in (
-        ("user_op", False, '用户操作 `<user_op user_id="用户ID" action="动作"/>`'),
-        (
-            "user_op",
-            True,
-            '用户资料 `<user_op user_id="用户ID" action="动作">纯文本</user_op>`',
-        ),
-        ("msg_op", False, '消息操作 `<msg_op message_id="消息ID" action="动作"/>`'),
-    ):
-        actions = []
-        for action, spec in XML_ACTIONS.items():
-            if (
-                spec.tag != tag
-                or spec.requires_text != requires_text
-                or spec.dispatch_tag not in allowed
-            ):
-                continue
-            hint = f"{action} {spec.label}"
-            if spec.extra:
-                key, value = spec.extra
-                hint += f'（需 {key}="{value}"）'
-            actions.append(hint)
-        if not actions:
-            continue
-        interactive_lines.append(f"{template}\n- " + "，".join(actions) + "。")
-        if "ban" in allowed and tag == "user_op" and not requires_text:
-            interactive_lines.append("- 群管操作仅在必要且有管理权限时使用。")
-        if requires_text and FeatureKey.USER_PREFERENCE in allowed:
-            interactive_lines.append(
-                "- 仅记录本轮发言者本人明确表达的交流偏好或边界，"
-                f"写入后整段最多{USER_PREFERENCE_MAX_LENGTH}字，覆写时保留仍适用的内容。"
-            )
-        if tag == "msg_op" and FeatureKey.EMOJI_LIKE in allowed:
-            interactive_lines.append(
-                "- 常用表情 ID：424 (太对了/赞同), 10068 (问号/抽象), 264 (捂脸/笑哭), 128560 (紧张/恶心/超前), 265 (辣眼睛), 76 (赞), 123 (NO/不赞同), 128557 (大哭), 49 (拥抱/安慰), 66 (爱心)。"
-            )
+    interactive_lines = build_interaction_instructions(allowed)
 
     if is_enabled(FeatureKey.STICKER):
         if use_meme_manager:
