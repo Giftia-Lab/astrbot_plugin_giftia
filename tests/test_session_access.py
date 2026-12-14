@@ -700,15 +700,15 @@ def test_user_block_tool_prompt_respects_feature_selection(runtime, official):
     prompt = build_xml_instructions(
         new_bot["enabled_interactive_features"], is_qq_official=official
     )
-    assert '<block_user user_id="用户ID"/>' in prompt
-    assert '<unblock_user user_id="用户ID"/>' in prompt
+    assert '<user_op user_id="用户ID" action="动作"/>' in prompt
+    assert "block 屏蔽" in prompt and "unblock 取消屏蔽" in prompt
     existing_bot = manager.normalize_bot_config(
         {"name": "existing", "enabled_interactive_features": [FeatureKey.POKE]}
     )
     prompt = build_xml_instructions(
         existing_bot["enabled_interactive_features"], is_qq_official=official
     )
-    assert "block_user" not in prompt
+    assert "block 屏蔽" not in prompt and "unblock 取消屏蔽" not in prompt
 
 
 @pytest.mark.asyncio

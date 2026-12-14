@@ -221,6 +221,8 @@ class BotSticker:
 FLAT_CLOSABLE_TAGS = [
     "status",
     "message",
+    "user_op",
+    "msg_op",
     "delete",
     "like",
     "poke",

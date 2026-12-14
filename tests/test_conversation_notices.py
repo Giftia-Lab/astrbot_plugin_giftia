@@ -9,6 +9,7 @@ from aiocqhttp import Event
 from core.conversation.chat_manager import ChatManager
 from core.database.data_cache import DataCache
 from core.database.database import Database
+from core.llm.prompt import parse_message_to_str
 from core.utils.message_parse import MessageParser
 from core.utils.notice_parse import NoticeParser
 from core.utils.schemas import MessageData
@@ -281,6 +282,9 @@ async def test_reactions_keep_actions_counts_and_actual_actor(
     assert 'count="2"' in row.content and 'count="1"' in row.content
     assert f'action="{"add" if is_add else "remove"}"' in row.content
     assert "None" not in row.content
+    prompt = parse_message_to_str(row)
+    assert "<emoji_like " not in prompt and prompt.count("<reaction ") == 2
+    assert 'emoji_id="76"' in prompt and 'count="2"' in prompt
 
 
 @pytest.mark.asyncio

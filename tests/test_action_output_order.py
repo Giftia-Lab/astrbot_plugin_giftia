@@ -7,6 +7,7 @@ from core.conversation.action_dispatcher import ActionDispatcher
 from core.conversation.chat_manager import ChatManager
 from core.conversation.reply_pipeline import ReplyPipeline
 from core.database.data_cache import DataCache
+from core.llm.prompt import parse_message_to_str
 from core.llm.xml_parse import XmlParse
 from core.tts.manager import TTSManager
 from core.utils.anti_drool import filter_duplicate_replies
@@ -157,6 +158,18 @@ async def test_pin_follows_only_delivered_segments_on_failure(runtime, first_sen
             '<poke user_id="201"/>',
             ["group_poke", "msg_emoji_like", "group_poke"],
         ),
+        (
+            '<user_op user_id="200" action="poke"/><message>middle</message>'
+            '<msg_op message_id="300" action="react" emoji_id="76"/>'
+            '<poke user_id="201"/><msg_op message_id="400" action="repeat"/>',
+            [
+                "group_poke",
+                "send_message",
+                "msg_emoji_like",
+                "group_poke",
+                "repeat_message",
+            ],
+        ),
     ],
 )
 async def test_actions_follow_xml_order(runtime, platform, xml, expected):
@@ -233,6 +246,81 @@ async def test_invalid_actions_do_not_block_later_outputs(runtime, platform):
         "group_poke",
     ]
     assert runtime.sleep.await_args_list == [call(1)]
+
+
+@pytest.mark.asyncio
+async def test_grouped_actions_match_legacy_payloads_and_dispatch_order(runtime):
+    grouped = await runtime.parser.decode_llm_xml(
+        '<user_op user_id="200" action="block"/><user_op user_id="200" action="unblock"/>'
+        '<user_op user_id="200" action="set_name">小明</user_op>'
+        '<user_op user_id="200" action="clear_name"/>'
+        '<user_op user_id="200" action="set_avatar">猫 &amp; 狗</user_op>'
+        '<user_op user_id="200" action="like" count="10"/>'
+        '<user_op user_id="200" action="ban" duration="60"/>'
+        '<msg_op message_id="-300" action="delete"/>'
+        '<user_op user_id="200" action="kick"/>',
+        "100",
+        require_reply_tags=True,
+    )
+    legacy = await runtime.parser.decode_llm_xml(
+        '<block_user user_id="200"/><unblock_user user_id="200"/>'
+        '<set_call_name user_id="200" name="小明"/><set_call_name user_id="200" name=""/>'
+        '<set_avatar user_id="200">猫 &amp; 狗</set_avatar>'
+        '<like user_id="200" count="10"/><ban user_id="200" duration="60"/>'
+        '<delete message_id="-300"/><kick user_id="200"/>',
+        "100",
+    )
+    assert grouped == legacy
+    assert [item.name for item in grouped.set_call_names] == ["小明", ""]
+    assert grouped.set_avatars == [("200", "猫 & 狗")]
+    assert grouped.user_block_actions == [
+        ("block_user", "200"),
+        ("unblock_user", "200"),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_invalid_grouped_actions_never_clear_profiles_or_mask_missing_replies(
+    runtime,
+):
+    invalid = (
+        '<user_op action="set_name" user_id="200"/>'
+        '<user_op action="set_pref" user_id="200"> </user_op>'
+        '<user_op action="clear_pref" user_id="200">not empty</user_op>'
+        '<user_op action="set_avatar" user_id="200"><at user_id="201"/></user_op>'
+        '<user_op action="clear_name" user_id="200" name="oops"/>'
+        '<user_op action="ban" user_id="200"/>'
+        '<user_op action="kick" user_id="200" group_id="other"/>'
+        '<user_op action="poke"/>'
+        '<user_op action="like" user_id="200" count="51"/>'
+        '<msg_op action="react" message_id="100"/>'
+        '<msg_op action="repeat" user_id="200"/>'
+        '<msg_op action="kick" message_id="100"/>'
+        '<user_op action="delete" user_id="200"/>'
+        '<user_op action="unknown" user_id="200"/>'
+        '<user_op action="set_pref" user_id="200">unfinished'
+    )
+    assert (
+        await runtime.parser.decode_llm_xml(invalid, "100", require_reply_tags=True)
+        is None
+    )
+    result = await runtime.parser.decode_llm_xml(
+        invalid + "<message>ok</message>", "100"
+    )
+    assert result.msg_texts == ["ok"] and result.output_order == [("message", 0)]
+    assert not ReplyPipeline._has_non_message_work(result)
+
+
+@pytest.mark.asyncio
+async def test_nested_operations_stay_inert_and_preserve_following_siblings(runtime):
+    result = await runtime.parser.decode_llm_xml(
+        '<message>example<user_op user_id="200" action="clear_pref"/></message>'
+        '<user_op user_id="200" action="set_name"><msg_op message_id="400" action="delete"/></user_op>'
+        "<message>ok</message>",
+        "100",
+    )
+    assert result.msg_texts == ["example", "ok"]
+    assert not ReplyPipeline._has_non_message_work(result)
 
 
 @pytest.mark.asyncio
@@ -336,6 +424,9 @@ async def test_history_timestamps_follow_completed_actions(runtime):
     ]
     assert "<poke " in rows[1].content
     assert "<emoji_like " in rows[3].content
+    prompt = "\n".join(parse_message_to_str(row) for row in rows)
+    assert "<poke " not in prompt and "<emoji_like " not in prompt
+    assert "user_id=200" in prompt and "emoji_id=76" in prompt
     assert rows == sorted(rows, key=lambda row: row.time)
     assert all(
         entry.kwargs["observed_by_bot"]

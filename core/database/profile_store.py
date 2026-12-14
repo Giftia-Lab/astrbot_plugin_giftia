@@ -832,14 +832,14 @@ class ProfileStoreMixin(RelationHistoryStoreMixin):
         """
         content = content.strip()
         if action not in ("add", "update"):
-            raise ValueError("交流偏好仅支持 add 和 update")
+            raise ValueError("交流偏好仅支持追加、覆写或清空")
         append = action == "add"
         if append and not content:
             raise ValueError("追加的交流偏好不能为空")
         if "\x00" in content:
             raise ValueError("交流偏好包含无效字符")
         limit_error = (
-            f"交流偏好最多 {USER_PREFERENCE_MAX_LENGTH} 字，请用 update 合并精简"
+            f"交流偏好最多 {USER_PREFERENCE_MAX_LENGTH} 字，请合并精简后覆写整段"
         )
         if len(content) > USER_PREFERENCE_MAX_LENGTH:
             raise ValueError(limit_error)

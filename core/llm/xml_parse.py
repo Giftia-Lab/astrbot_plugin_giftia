@@ -1,6 +1,7 @@
 import ast
 import json
 import re
+from xml.etree.ElementTree import ParseError, fromstring
 from xml.sax.saxutils import escape, unescape
 
 from bs4 import BeautifulSoup
@@ -21,6 +22,7 @@ from ..utils.schemas import (
     TTSRequest,
     XmlLlmResult,
 )
+from .xml_actions import INTERACTION_TAGS, XML_ACTIONS
 
 
 class XmlParse:
@@ -142,12 +144,43 @@ class XmlParse:
             logger.error(f"解析决策XML失败: {e}, xml_str: {xml_str[:1000]}")
             return None
 
+    @classmethod
+    def _normalize_interaction(cls, node: Tag) -> str | None:
+        """Validate a grouped action and return its existing decoder tag."""
+        action = cls._attr_str(node, "action").strip().lower()
+        spec = XML_ACTIONS.get(action)
+        if spec is None or spec.tag != node.name or node.find(True) is not None:
+            return None
+        target = "user_id" if node.name == "user_op" else "message_id"
+        target_id = cls._attr_str(node, target).strip()
+        if not target_id or bool(node.get_text().strip()) != spec.requires_text:
+            return None
+
+        # Keep routing local and never let a stray name override an explicit clear.
+        expected = {"action", target}
+        if spec.extra:
+            key, _ = spec.extra
+            expected.add(key)
+            value = cls._attr_str(node, key).strip()
+            if not value.isdecimal():
+                return None
+            if key == "count" and not (len(value) <= 2 and 1 <= int(value) <= 50):
+                return None
+            node[key] = value
+        if node.attrs.keys() != expected:
+            return None
+        node[target] = target_id
+        if spec.dispatch_tag == "user_preference":
+            node["action"] = "add" if action == "add_pref" else "update"
+        return spec.dispatch_tag
+
     async def decode_llm_xml(
         self,
         xml_str: str,
         group_or_user_id: str,
         *,
         require_reply_tags: bool = False,
+        allowed_interactions: frozenset[str] = INTERACTION_TAGS,
     ) -> XmlLlmResult | None:
         """Decode reply XML with optional rejection of unrecognized output.
 
@@ -156,6 +189,8 @@ class XmlParse:
             group_or_user_id: Conversation used to resolve media.
             require_reply_tags: Reject output without recognized reply tags when
                 invalid-output fallback is configured.
+            allowed_interactions: Interaction handlers enabled for this reply,
+                applied to both grouped and individual tags.
 
         Returns:
             Parsed reply, or None on failure or missing required reply tags.
@@ -174,6 +209,15 @@ class XmlParse:
             has_reply_tags = False
             for child in root.find_all(recursive=False):
                 tag_name = child.name
+                if tag_name in ("user_op", "msg_op"):
+                    tag_name = self._normalize_interaction(child)
+                    if not tag_name:
+                        continue
+                if (
+                    tag_name in INTERACTION_TAGS
+                    and tag_name not in allowed_interactions
+                ):
+                    continue
 
                 if tag_name == "status":
                     result.status.memory_pinned = (
@@ -611,6 +655,16 @@ class XmlParse:
         Returns:
             The processed XML string with properly closed tags.
         """
+        # The sibling repair below would lift a nested action out of a message
+        # or an invalid profile value. Keep explicit nesting when it is intact.
+        if "<user_op" in xml_str or "<msg_op" in xml_str:
+            try:
+                fromstring(f"<root>{xml_str}</root>")
+            except ParseError:
+                pass
+            else:
+                return xml_str
+
         flat_tags = FLAT_CLOSABLE_TAGS
         pattern = r"<\s*(/?)\s*(" + "|".join(flat_tags) + r")\b([^>]*?)(/?)\s*>"
 
@@ -625,7 +679,7 @@ class XmlParse:
             if open_tag is None:
                 return
             inner_text = xml_str[open_content_start_pos:content_end_pos]
-            if open_tag == "user_preference" or (
+            if open_tag in ("user_preference", "user_op", "msg_op") or (
                 open_tag == "message" and len(inner_text.strip()) > 50
             ):
                 # 只将起始的 '<' 转义为 '&lt;'，精准使开标签失效，避免损坏属性内容
