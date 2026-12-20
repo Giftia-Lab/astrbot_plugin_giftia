@@ -139,7 +139,7 @@ function renderBotsGrid() {
 
                 <div class="bot-card-actions flex-between" style="margin-top: 6px; padding-top: 10px; border-top: 1px solid var(--border-color, rgba(255,255,255,0.08));">
                     <button type="button" class="btn btn-small btn-secondary" data-bot-action="edit" data-bot-name="${escapedBotName}">
-                        ✏️ 编辑配置
+                        编辑配置
                     </button>
                     <button type="button" class="btn btn-small btn-danger-link" style="color: var(--color-danger, #ef4444); border: none; background: transparent; cursor: pointer;" data-bot-action="delete" data-bot-name="${escapedBotName}">
                         删除
