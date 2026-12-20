@@ -4,7 +4,12 @@ from ..tts.constants import (
     MINIMAX_TONE_TAGS,
     SUPPORTED_PROVIDER_TYPES,
 )
-from ..utils.schemas import USER_PREFERENCE_MAX_LENGTH, FeatureKey
+from ..utils.schemas import FeatureKey
+from .xml_actions import (
+    UNSUPPORTED_QQ_OFFICIAL_FEATURES,
+    allowed_interaction_tags,
+    build_interaction_instructions,
+)
 
 RELATION_SCORE_GUIDE = (
     "好感度评级与互动范围：\n"
@@ -97,15 +102,6 @@ REPLY_REVIEW_PROMPT = (
     REPLY_REVIEW_RULES
     + '\n仅输出一个 XML 标签：<review pass="true" reason="简短理由"/> 或 <review pass="false" reason="具体冲突"/>。'
 )
-
-# 官方 QQ 平台暂不支持的动作 Feature 集合
-UNSUPPORTED_QQ_OFFICIAL_FEATURES = {
-    FeatureKey.POKE,
-    FeatureKey.EMOJI_LIKE,
-    FeatureKey.REPEAT,
-    FeatureKey.LIKE,
-    FeatureKey.LEAVE,
-}
 
 
 def build_tts_xml_instructions(
@@ -220,60 +216,12 @@ def build_xml_instructions(
     ]
 
     # 2. 动态生成的互动标签说明
-    interactive_lines = []
-
-    if is_enabled(FeatureKey.POKE):
-        interactive_lines.append(
-            '- **戳一戳**: `<poke user_id="用户ID"/>`。常用于叫人、打招呼或引起注意。'
-        )
-
-    if is_enabled(FeatureKey.EMOJI_LIKE):
-        interactive_lines.append(
-            '- **贴表情回应**: `<emoji_like message_id="消息ID" emoji_id="表情ID"/>`。在特定消息上贴一个微表情作为互动反馈。\n'
-            "  * 常用表情 ID：424 (太对了/赞同), 10068 (问号/抽象), 264 (捂脸/笑哭), 128560 (紧张/恶心/超前), 265 (辣眼睛), 76 (赞), 123 (NO/不赞同), 128557 (大哭), 49 (拥抱/安慰), 66 (爱心)。"
-        )
-
-    if is_enabled(FeatureKey.REPEAT):
-        interactive_lines.append(
-            '- **消息复读**: `<repeat message_id="消息ID"/>`。当你想原样复读某条近期群友消息时使用，如：表情、文字、语音等。'
-        )
-
-    if is_enabled(FeatureKey.LIKE):
-        interactive_lines.append(
-            '- **点赞名片**: `<like user_id="用户ID" count="点赞次数(1-50)"/>`。为对方的名片点赞，表达好意。'
-        )
-
-    if is_enabled(FeatureKey.DELETE):
-        interactive_lines.append(
-            '- **撤回消息**: `<delete message_id="消息ID"/>`。撤回发送过的那条消息（非管理员仅能撤回 2 分钟内自身的消息）。'
-        )
-
-    if is_enabled(FeatureKey.BLOCK_USER):
-        interactive_lines.append(
-            "- **屏蔽/取消屏蔽用户**:\n"
-            '  * **屏蔽**: `<block_user user_id="用户ID"/>`。当你不愿再与某人互动时，可自行屏蔽；后续不会再接收到该用户的新消息。\n'
-            '  * **取消屏蔽**: `<unblock_user user_id="用户ID"/>`。恢复接收被屏蔽用户在当前会话的后续发言。'
-        )
-
-    if is_enabled(FeatureKey.SET_CALL_NAME):
-        interactive_lines.append(
-            '- **设置/修改用户称呼**: `<set_call_name user_id="目标用户ID" name="新称呼"/>`。为指定用户设置特定称呼；必须显式填入 `user_id`（目标用户的数字 ID），`name` 留空表示清空称呼。'
-        )
-
-    if is_enabled(FeatureKey.USER_PREFERENCE):
-        interactive_lines.append(
-            "- **交流偏好**。仅为本轮明确表达自己偏好或交流边界的发言者写入，"
-            "只保留会影响后续回应方式的信息，用简洁的纯文本记录。\n"
-            '  * `<user_preference action="add" user_id="用户ID">她听不懂日语，需要用中文和她交流</user_preference>` 在现有段落末尾追加内容。\n'
-            '  * `<user_preference action="update" user_id="用户ID">完整偏好</user_preference>` 覆写整段。'
-            "修订时把仍适用的内容一起写回。\n"
-            f"  * 以写入后的整段为准，最多 {USER_PREFERENCE_MAX_LENGTH} 字。可用 update 合并精简。"
-        )
-
-    if is_enabled(FeatureKey.SET_AVATAR):
-        interactive_lines.append(
-            '- **记录头像描述**: `<set_avatar user_id="用户ID">头像描述</set_avatar>`。保存查看头像工具返回的描述。'
-        )
+    allowed = allowed_interaction_tags(
+        enabled_features,
+        is_qq_official=is_qq_official,
+        allow_group_admin=allow_group_admin,
+    )
+    interactive_lines = build_interaction_instructions(allowed)
 
     if is_enabled(FeatureKey.STICKER):
         if use_meme_manager:
@@ -286,19 +234,6 @@ def build_xml_instructions(
                 "- **发送与收集表情包**:\n"
                 '  * **发送**: `<sticker sticker_id="表情包ID"/>`。发送符合当前心情的可爱表情包。可以与文本消息共存，也可以单独只发表情包。\n'
                 '  * **收集**: `<add_sticker media_id="图片ID"/>`。当你看到群友发了极其可爱、有趣或与你高度相关的图片时，使用此标签将它收录到自己的表情包库中。'
-            )
-
-    if allow_group_admin and is_enabled(FeatureKey.GROUP_ADMIN):
-        if is_qq_official:
-            interactive_lines.append(
-                "- **群管指令（群管专用，请仅在必要且拥有管理员身份时合理使用）**:\n"
-                '  * **禁言**: `<ban user_id="用户ID" duration="禁言秒数"/>`。'
-            )
-        else:
-            interactive_lines.append(
-                "- **群管指令（群管专用，请仅在必要且拥有管理员身份时合理使用）**:\n"
-                '  * **禁言**: `<ban user_id="用户ID" duration="禁言秒数"/>`。\n'
-                '  * **踢人**: `<kick user_id="用户ID"/>`。'
             )
 
     if is_enabled(FeatureKey.MEMO):

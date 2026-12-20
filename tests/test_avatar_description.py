@@ -203,12 +203,14 @@ async def test_avatar_action_updates_shared_profile_and_sends_reply(
     )
     await rt.cache.get_user_profile_record("bot1", session_id, "target")
     result = await rt.parser.decode_llm_xml(
-        '<set_avatar user_id=" target " group_or_user_id="other-session" bot_name="other-bot">'
+        '<set_avatar user_id="target" group_or_user_id="other-session" bot_name="other-bot">invalid</set_avatar>'
+        '<set_avatar user_id=" target ">'
         " 黑白线稿，猫 &amp; 狗\n衣服上写着 &quot;Hi&quot; "
         "</set_avatar><message>真可爱！</message>",
         session_id,
     )
     assert result.tools_to_call == []
+    assert len(result.set_avatars) == 1
     assert ReplyPipeline._has_non_message_work(result)
     await rt.dispatcher.dispatch_actions(rt.event, "bot1", "Bot", session_id, result)
     record = await rt.cache.get_user_profile_record("bot1", session_id, "target")
@@ -258,6 +260,13 @@ async def test_failed_avatar_action_preserves_profile_and_reply(avatar_runtime, 
         "avatar_description"
     ] == "原描述"
     rt.event.send.assert_awaited_once()
+    if mode in ("missing_user", "empty_description"):
+        assert not result.set_avatars
+        assert not any(
+            call.args[2].role == "operation_log"
+            for call in rt.cache.add_message.await_args_list
+        )
+        return
     log = next(
         call.args[2].content
         for call in rt.cache.add_message.await_args_list

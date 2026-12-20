@@ -4,8 +4,9 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 from core.database.data_cache import DataCache
 from core.llm.call_llm import CallLLM
+from core.llm.preset_prompts import build_xml_instructions
 from core.llm.xml_parse import XmlParse
-from core.utils.schemas import FeatureKey
+from core.utils.schemas import XML_ACTIONS, FeatureKey
 
 from astrbot.core.provider.entities import LLMResponse
 
@@ -39,14 +40,24 @@ def runtime():
     )
     caller._log_token_usage_safely = AsyncMock()
 
-    async def reply():
-        result = await caller.call_llm_reply(
+    async def generate():
+        return await caller.call_llm_reply(
             event, "session", ["provider"], "persona", "input"
         )
+
+    async def reply():
+        result = await generate()
         assert result.msg_texts == ["ok"]
         return model.await_args.kwargs["system_prompt"]
 
-    return SimpleNamespace(event=event, bot_config=bot_config, cache=cache, reply=reply)
+    return SimpleNamespace(
+        event=event,
+        bot_config=bot_config,
+        cache=cache,
+        reply=reply,
+        generate=generate,
+        model=model,
+    )
 
 
 @pytest.mark.asyncio
@@ -65,9 +76,9 @@ async def test_onebot_group_admin_tools_use_the_current_bots_cached_role(
     for group_id, allowed in [("123", True), ("321", False)]:
         event.get_group_id.return_value = group_id
         prompt = await runtime.reply()
-        assert ("<ban " in prompt) is allowed
-        assert ("<kick " in prompt) is allowed
-        assert "<delete " in prompt
+        assert ("ban 禁言" in prompt) is allowed
+        assert ("kick 踢人" in prompt) is allowed
+        assert "delete 撤回" in prompt
 
     event.bot.call_action.assert_not_awaited()
     event.is_admin.assert_not_called()
@@ -92,8 +103,8 @@ async def test_onebot_group_admin_tools_require_enabled_feature_and_known_role(
     runtime.cache.group_metadata[("bot", group_id)] = {"onebot_snapshot": snapshot}
 
     prompt = await runtime.reply()
-    assert "<ban " not in prompt and "<kick " not in prompt
-    assert "<delete " in prompt
+    assert "ban 禁言" not in prompt and "kick 踢人" not in prompt
+    assert "delete 撤回" in prompt
     event.bot.call_action.assert_not_awaited()
 
 
@@ -104,7 +115,73 @@ async def test_official_qq_group_ban_follows_feature_config(runtime):
     event.get_platform_name.return_value = "qq_official_webhook"
 
     prompt = await runtime.reply()
-    assert "<ban " in prompt
-    assert "<kick " not in prompt
+    assert 'ban 禁言（需 duration="秒数"）' in prompt
+    assert "kick 踢人" not in prompt
     event.get_group_id.assert_not_called()
     event.bot.call_action.assert_not_awaited()
+
+
+def test_instructions_group_available_actions_by_parameters_without_examples():
+    full = build_xml_instructions(None)
+    assert full.count("<动作名 ") == 3
+    assert '<动作名 user_id="用户ID"/>' in full
+    assert '<动作名 user_id="用户ID">纯文本</动作名>' in full
+    assert '<动作名 message_id="消息ID"/>' in full
+    assert 'like 点赞名片（需 count="1-50"）' in full
+    assert 'react 贴表情（需 emoji_id="表情ID"）' in full
+    assert "常用表情 ID" in full and "120字" in full
+    for tag in (
+        *XML_ACTIONS,
+        "user_op",
+        "msg_op",
+        "block_user",
+        "unblock_user",
+        "set_call_name",
+        "user_preference",
+        "emoji_like",
+    ):
+        assert f"<{tag} " not in full
+
+    avatar = build_xml_instructions([FeatureKey.SET_AVATAR])
+    assert avatar.count("<动作名 ") == 1 and ">纯文本</动作名>" in avatar
+    assert "set_avatar " in avatar and "交流偏好" not in avatar
+    assert "<动作名 " not in build_xml_instructions([], allow_group_admin=False)
+    official = build_xml_instructions(None, is_qq_official=True)
+    assert "delete 撤回" in official
+    for unavailable in ("poke ", "like ", "kick ", "react ", "repeat ", "常用表情 ID"):
+        assert unavailable not in official
+
+
+@pytest.mark.asyncio
+async def test_reply_enforces_the_advertised_action_names(runtime):
+    runtime.model.return_value = LLMResponse(
+        "assistant",
+        completion_text=(
+            '<ban user_id="9" duration="60"/><kick user_id="9"/>'
+            '<poke user_id="9"/><clear_name user_id="9"/>'
+            '<delete message_id="8"/><message>ok</message>'
+        ),
+    )
+    runtime.bot_config["enabled_interactive_features"] = [
+        FeatureKey.GROUP_ADMIN,
+        FeatureKey.DELETE,
+    ]
+    result = await runtime.generate()
+    assert (
+        not result.ban
+        and not result.kick
+        and not result.poke
+        and not result.set_call_names
+    )
+    assert result.output_order == [("delete", 0), ("message", 0)]
+
+    runtime.cache.group_metadata[("bot", "123")] = {
+        "onebot_snapshot": {"owner_id": "456"}
+    }
+    result = await runtime.generate()
+    assert result.ban == [("session", "9", "60")] and result.kick == [("session", "9")]
+    assert not result.poke and not result.set_call_names
+
+    runtime.event.get_platform_name.return_value = "qq_official_webhook"
+    result = await runtime.generate()
+    assert result.ban == [("session", "9", "60")] and not result.kick

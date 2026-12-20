@@ -9,6 +9,7 @@ from ..memory.atomic import memory_metadata
 from ..utils.relation_display import build_relation_display
 from ..utils.schemas import (
     ACCOUNT_TYPE_LABELS,
+    FeatureKey,
     MediaCaption,
     Memo,
     MessageData,
@@ -16,6 +17,21 @@ from ..utils.schemas import (
     Status,
     XmlLlmResult,
     extract_media_ids,
+)
+from .xml_actions import INTERACTION_TAGS
+
+# Some dispatcher records use the feature key rather than the XML action name.
+_INTERACTION_LOG_PREFIXES = tuple(
+    f"<{tag} "
+    for tag in INTERACTION_TAGS
+    | {
+        FeatureKey.EMOJI_LIKE,
+        FeatureKey.SET_CALL_NAME,
+        FeatureKey.BLOCK_USER,
+        FeatureKey.USER_PREFERENCE,
+        "unblock_user",
+        "recall",
+    }
 )
 
 # 构造消息的XML标签的属性，属性按顺序添加。MessageData对象的属性若不在这或者值为空，将不添加该属性
@@ -718,6 +734,13 @@ def parse_message_to_str(
     if getattr(message, "role", "message") == "operation_log":
         time_str = format_time_to_hhmmss(message.time) if message.time else ""
         content_str = message.content.strip() if message.content else ""
+        # Show past actions as records, without teaching the model legacy commands.
+        content_str = "\n".join(
+            line[1:].removesuffix("/>")
+            if line.startswith(_INTERACTION_LOG_PREFIXES)
+            else line
+            for line in content_str.splitlines()
+        )
         truncated_content = truncate_message_content(content_str, limit=truncate_limit)
         return f"<operation_log time={quoteattr(time_str)}>\n{truncated_content}\n</operation_log>"
 
@@ -736,6 +759,8 @@ def parse_message_to_str(
     if pending:
         props += ' pending="true"'
     truncated_content = truncate_message_content(message.content, limit=truncate_limit)
+    if truncated_content.startswith(("[贴表情回应:", "[取消表情回应:")):
+        truncated_content = truncated_content.replace("<emoji_like ", "<reaction ")
     text = f"<message{props}>{truncated_content}</message>"
     if include_thought and message.pinned_thought and not message.is_recalled:
         text += f"\n<pinned_thought message_id={quoteattr(message.message_id)}>{escape(message.pinned_thought)}</pinned_thought>"

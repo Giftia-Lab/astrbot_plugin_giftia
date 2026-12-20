@@ -903,7 +903,11 @@ class ActionDispatcher:
         )
         for operation in llm_result.user_preference_actions:
             action, user_id = operation["action"], operation["user_id"]
-            tag = f"<user_preference action={quoteattr(action)} user_id={quoteattr(user_id)}"
+            if action == "add":
+                public_action = "add_pref"
+            else:
+                public_action = "set_pref" if operation["content"] else "clear_pref"
+            tag = f"<{public_action} user_id={quoteattr(user_id)}"
             try:
                 if not self._interactive_feature_enabled(
                     FeatureKey.USER_PREFERENCE, bot_conf
@@ -922,7 +926,7 @@ class ActionDispatcher:
             except ValueError as error:
                 log = f"{tag} result='failed' reason={quoteattr(str(error))}/>"
                 llm_result.xml_tool_results.append(
-                    {"name": "user_preference", "results": log}
+                    {"name": public_action, "results": log}
                 )
             except Exception:
                 logger.exception(

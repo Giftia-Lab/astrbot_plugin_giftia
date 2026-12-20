@@ -45,6 +45,7 @@ from .preset_prompts import (
 )
 from .provider_health import ProviderUnavailableError, get_provider_health
 from .tool_history import ReplyToolHistory
+from .xml_actions import allowed_interaction_tags
 from .xml_parse import XmlParse
 
 _orig_detect_image_mime_type = media_utils.detect_image_mime_type
@@ -471,6 +472,11 @@ class CallLLM:
                 data_cache is not None
                 and data_cache.bot_can_manage_onebot_group(bot_name, event)
             )
+        allowed_interactions = allowed_interaction_tags(
+            enabled_features,
+            is_qq_official=is_qq_official_flag,
+            allow_group_admin=allow_group_admin,
+        )
         xml_inst = build_xml_instructions(
             enabled_features,
             tts_instruction,
@@ -651,6 +657,7 @@ class CallLLM:
                                 llm_resp.completion_text,
                                 group_or_user_id,
                                 require_reply_tags=fallback_enabled,
+                                allowed_interactions=allowed_interactions,
                             )
                         elif fallback_enabled:
                             if native_tools_called:

@@ -217,17 +217,58 @@ class BotSticker:
     sticker_set: set[str]  # 完整的sticker_id集合
 
 
-# 根级平铺同级自动闭合标签（适用于 close_xml_tags）
+@dataclass(frozen=True, slots=True)
+class XmlAction:
+    """Required XML attributes and prompt metadata for one interaction."""
+
+    target: str
+    feature: str
+    label: str
+    requires_text: bool = False
+    extra: tuple[str, str] | None = None
+
+
+XML_ACTIONS = {
+    "poke": XmlAction("user_id", FeatureKey.POKE, "戳一戳"),
+    "like": XmlAction("user_id", FeatureKey.LIKE, "点赞名片", extra=("count", "1-50")),
+    "block": XmlAction("user_id", FeatureKey.BLOCK_USER, "屏蔽此人在本会话的后续发言"),
+    "unblock": XmlAction("user_id", FeatureKey.BLOCK_USER, "取消屏蔽"),
+    "ban": XmlAction(
+        "user_id", FeatureKey.GROUP_ADMIN, "禁言", extra=("duration", "秒数")
+    ),
+    "kick": XmlAction("user_id", FeatureKey.GROUP_ADMIN, "踢人"),
+    "clear_name": XmlAction("user_id", FeatureKey.SET_CALL_NAME, "清除称呼"),
+    "clear_pref": XmlAction("user_id", FeatureKey.USER_PREFERENCE, "清除交流偏好"),
+    "set_name": XmlAction(
+        "user_id", FeatureKey.SET_CALL_NAME, "设置称呼", requires_text=True
+    ),
+    "add_pref": XmlAction(
+        "user_id", FeatureKey.USER_PREFERENCE, "追加交流偏好", requires_text=True
+    ),
+    "set_pref": XmlAction(
+        "user_id", FeatureKey.USER_PREFERENCE, "覆写完整偏好", requires_text=True
+    ),
+    "set_avatar": XmlAction(
+        "user_id",
+        FeatureKey.SET_AVATAR,
+        "记录查看头像工具返回的描述",
+        requires_text=True,
+    ),
+    "react": XmlAction(
+        "message_id", FeatureKey.EMOJI_LIKE, "贴表情", extra=("emoji_id", "表情ID")
+    ),
+    "repeat": XmlAction("message_id", FeatureKey.REPEAT, "复读近期群友消息"),
+    "delete": XmlAction(
+        "message_id", FeatureKey.DELETE, "撤回消息（非管理员仅限2分钟内自身消息）"
+    ),
+}
+
+
+# Root-level tags recognized by the reply repair pass.
 FLAT_CLOSABLE_TAGS = [
     "status",
     "message",
-    "delete",
-    "like",
-    "poke",
-    "ban",
-    "kick",
-    "block_user",
-    "unblock_user",
+    *XML_ACTIONS,
     "leave",
     "summary_user_profile",
     "update_relation",
@@ -238,9 +279,6 @@ FLAT_CLOSABLE_TAGS = [
     "tts",
     "decision",
     "caption",
-    "set_call_name",
-    "user_preference",
-    "set_avatar",
     "set_status",
 ]
 
@@ -249,10 +287,8 @@ INLINE_CONTAINER_TAGS = [
     "at",
     "sticker",
     "image",
-    "emoji_like",
     "think",
     "root",
-    "repeat",
 ]
 
 # 系统合法 XML 标签汇总
