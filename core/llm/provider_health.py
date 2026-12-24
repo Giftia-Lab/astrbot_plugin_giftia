@@ -8,7 +8,7 @@ import secrets
 import time
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
-from datetime import timezone
+from datetime import UTC
 from email.utils import parsedate_to_datetime
 from typing import Any
 
@@ -20,6 +20,10 @@ from ..utils.token_utils import extract_tokens_robust
 
 class ProviderUnavailableError(Exception):
     """Signal a skipped provider without making a model request."""
+
+
+class ProviderCapabilityError(Exception):
+    """The provider cannot serve this operation but may still serve other requests."""
 
 
 class InvalidProbeResponseError(ValueError):
@@ -604,7 +608,7 @@ class ProviderHealth:
         """
         if isinstance(error, InvalidProbeResponseError):
             return "invalid_probe_response", 0, True
-        if isinstance(error, EmptyModelOutputError):
+        if isinstance(error, (EmptyModelOutputError, ProviderCapabilityError)):
             return None
         seen = set()
         current: BaseException | None = error
@@ -656,7 +660,7 @@ class ProviderHealth:
                     try:
                         deadline = parsedate_to_datetime(str(retry_after))
                         if deadline.tzinfo is None:
-                            deadline = deadline.replace(tzinfo=timezone.utc)
+                            deadline = deadline.replace(tzinfo=UTC)
                         delay = max(0, deadline.timestamp() - time.time())
                     except (ValueError, TypeError, OverflowError):
                         pass

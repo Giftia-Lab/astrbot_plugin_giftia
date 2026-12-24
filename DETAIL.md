@@ -81,7 +81,9 @@
 
 ### 4. 媒体转述配置 (`caption_config`)
 - **媒体转述提供商 (`media_caption_provider_ids`)**: 日常图片、音频转述及表情包 AI 分析使用的模型列表，按优先级尝试，留空不发起常规转述和表情包分析请求。
-- **媒体查看工具提供商 (`inspect_media_provider_ids`)**: `inspect_media` 按需查看、定向提问和视频切片使用的独立列表，可配置更强的多模态模型；合并转发查看工具补充未转述的媒体时也使用此列表。留空时沿用「媒体转述提供商」，单独配置后仅在工具列表内按优先级重试，不再额外尝试日常列表。两个列表都为空时不发起模型请求；可以只配置工具列表。提供商需支持已启用的媒体类型，视频目前要求谷歌系原生视频理解。已有转述且未提供具体问题或视频切片参数时直接读取缓存；需要重新分析歧义内容时应提供 `question`。
+- **媒体查看工具提供商 (`inspect_media_provider_ids`)** 供 `inspect_media` 按需查看、定向提问、视频切片和合并转发中的媒体补充转述使用。留空时沿用「媒体转述提供商」。单独配置后仅在工具列表内按优先级尝试，可以只配工具列表。两个列表都为空时不发起模型请求。已有转述且没有具体问题或切片参数时直接读取缓存。需要重新分析时可提供 `question`。
+- **原生视频理解** 可选支持视频输入的 Gemini 或 GPT‑6.3 Astra。在 AstrBot 的 OpenAI 提供商中将模型名设为 `gpt-6.3-astra`（也识别 `openai/gpt-6.3-astra`），再把该提供商加入「媒体查看工具提供商」。同一 API 地址和密钥需支持 Files 文件上传与删除，以及 [Responses API 的 video_read 工具](https://developers.openai.com/api/docs/guides/tools-video-understanding)。仅支持 Chat Completions 的中转站无法处理 GPT 视频。可将 Gemini 排在 GPT 后面作为备用。
+- **GPT 视频文件处理** 沿用本地切片和压缩设置，向所选提供商上传待分析的短视频或切片。每次请求都设置 `store=false`，并在分析结束、失败或取消后请求删除临时文件。上传时另设 [1 小时过期时间](https://developers.openai.com/api/reference/resources/files/methods/create)，中转站是否执行删除和过期策略取决于其实现。
 - **启用图片转述 (`image_caption_enabled`)** / **启用音频转述 (`audio_caption_enabled`)** / **启用视频转述 (`video_caption_enabled`)**: 分别控制对应媒体的模型请求；图片开关也控制表情包 AI 分析。模型不支持某类型时请关闭对应开关，已缓存的转述仍可通过工具读取。
 - **媒体转述重试上限 (`network_config.media_caption_retry_times`)**: 三类转述与表情包分析共用，默认 2，包含首次请求，即每个提供商最多尝试 2 次，再尝试下一个提供商。
 - **非活跃时延迟转述**: 非活跃会话中收到的图片/语音仅缓存并保留占位符 ID，Bot 在需要时通过 `inspect_media` 查看；被 @、活跃窗口内或默认直接回复的私聊可自动转述图片和音频。视频始终通过工具按需查看，可配置文件大小和切片阈值。

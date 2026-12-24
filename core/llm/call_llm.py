@@ -8,6 +8,7 @@ from xxhash import xxh3_64_hexdigest
 
 from astrbot.api import logger
 from astrbot.api.event import AstrMessageEvent
+from astrbot.api.provider import LLMResponse
 from astrbot.api.star import Context
 from astrbot.core.agent.tool import ToolSet
 from astrbot.core.astr_agent_context import AstrAgentContext
@@ -30,6 +31,7 @@ from .native_tools import (
     NATIVE_CONTEXT_KEY,
     NATIVE_TOOL_CONFIG_KEYS,
 )
+from .openai_video import read_openai_video
 from .preset_prompts import (
     RELATION_SCORE_GUIDE,
     REPLY_CONTEXT_GUIDE,
@@ -43,7 +45,11 @@ from .preset_prompts import (
     get_sticker_analysis_prompt,
     get_video_caption_prompt,
 )
-from .provider_health import ProviderUnavailableError, get_provider_health
+from .provider_health import (
+    ProviderCapabilityError,
+    ProviderUnavailableError,
+    get_provider_health,
+)
 from .tool_history import ReplyToolHistory
 from .xml_actions import allowed_interaction_tags
 from .xml_parse import XmlParse
@@ -1093,6 +1099,34 @@ class CallLLM:
             extra_info=extra_info,
         )
 
+    async def _generate_video_caption(
+        self,
+        *,
+        chat_provider_id: str,
+        prompt: str,
+        video_url: str,
+        request_max_retries: int,
+    ) -> LLMResponse:
+        """Choose the video protocol after health checks and prompt injection."""
+        get_provider = getattr(self.context, "get_provider_by_id", None)
+        provider = get_provider(chat_provider_id) if callable(get_provider) else None
+        model = provider.get_model() if provider else ""
+        if model in ("gpt-6.3-astra", "openai/gpt-6.3-astra"):
+            return await read_openai_video(
+                getattr(provider, "client", None), model, video_url, prompt
+            )
+        if isinstance(model, str) and model.removeprefix("openai/").startswith("gpt-"):
+            logger.info("Skipping GPT model without video support: %s", model)
+            raise ProviderUnavailableError("Unsupported GPT video model")
+
+        with _scoped_video_mime_detection():
+            return await self.context.llm_generate(
+                chat_provider_id=chat_provider_id,
+                prompt=prompt,
+                image_urls=[video_url],
+                request_max_retries=request_max_retries,
+            )
+
     async def call_llm_video_caption(
         self,
         video_url: str,
@@ -1116,38 +1150,38 @@ class CallLLM:
         """
         if not self.caption_config.get("video_caption_enabled", True):
             return None
-        logger.info(f"调用LLM生成原生视频描述(音频与画面同频)，带问题={bool(question)}")
+        logger.info("Requesting a native video caption, question=%s", bool(question))
+        payload = video_url.removeprefix("base64://")
+        signature = (
+            xxh3_64_hexdigest(payload[200:328].encode())
+            if len(payload) > 328
+            else "sig"
+        )
+        unique_prompt = get_video_caption_prompt(
+            question=question,
+            fingerprint=f"{len(payload)}:{signature}",
+        )
         for provider_id in (
             self.media_caption_provider_ids if provider_ids is None else provider_ids
         ):
             for i in range(self.media_caption_retry_times):
                 if i > 0:
-                    logger.warning(f"LLM生成视频描述失败，{provider_id} 重试第 {i} 次")
-                try:
-                    payload = video_url.removeprefix("base64://")
-                    video_sig = f"{len(payload)}:{xxh3_64_hexdigest(payload[200:328].encode()) if len(payload) > 328 else 'sig'}"
-
-                    unique_prompt = get_video_caption_prompt(
-                        question=question,
-                        fingerprint=video_sig,
+                    logger.warning(
+                        "Retrying video caption for %s, retry=%s", provider_id, i
                     )
-
-                    with _scoped_video_mime_detection():
-                        llm_resp = await self.provider_health.call(
-                            self.context.llm_generate,
-                            chat_provider_id=provider_id,
-                            prompt=unique_prompt,
-                            image_urls=[video_url],
-                        )
-                    is_parsed = False
+                try:
+                    llm_resp = await self.provider_health.call(
+                        self._generate_video_caption,
+                        chat_provider_id=provider_id,
+                        prompt=unique_prompt,
+                        video_url=video_url,
+                    )
                     parsed = None
                     if llm_resp and llm_resp.completion_text:
                         parsed = decode_media_caption_json(
                             llm_resp.completion_text,
                             media_type="video",
                         )
-                        if parsed:
-                            is_parsed = True
 
                     await self._log_token_usage_safely(
                         bot_name=bot_name,
@@ -1155,20 +1189,14 @@ class CallLLM:
                         type_name="video_caption",
                         provider_id=provider_id,
                         llm_resp=llm_resp,
-                        extra_info={
-                            "status": "success" if is_parsed else "parse_failed"
-                        },
+                        extra_info={"status": "success" if parsed else "parse_failed"},
                     )
                     if parsed:
-                        logger.info(
-                            f"[Giftia] LLM原生视频转述响应片段: "
-                            f"{llm_resp.completion_text[:120]!r}"
-                        )
                         return parsed
                 except ProviderUnavailableError:
                     break
                 except Exception as e:
-                    logger.error(f"LLM原生视频转述异常: {e}")
+                    logger.error("Video caption failed for %s: %s", provider_id, e)
                     await self._log_token_usage_safely(
                         bot_name=bot_name,
                         group_or_user_id=group_or_user_id,
@@ -1177,5 +1205,6 @@ class CallLLM:
                         llm_resp=None,
                         extra_info={"status": "api_failed", "error": str(e)},
                     )
-                    continue
+                    if isinstance(e, ProviderCapabilityError):
+                        break
         return None

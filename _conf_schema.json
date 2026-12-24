@@ -47,7 +47,7 @@
                 "description": "媒体查看工具提供商（按优先级多选）",
                 "_special": "select_providers",
                 "default": [],
-                "hint": "llm调用转述工具定向提问和视频切片转述使用此列表，合并转发查看工具补充未转述媒体时也使用此列表。可选择更强的模型；留空沿用媒体转述提供商。所选提供商需支持已启用的媒体类型，视频目前要求谷歌系原生视频理解。"
+                "hint": "定向提问、视频切片转述和合并转发中未转述的媒体使用此列表，留空沿用媒体转述提供商。视频可选支持视频理解的 Gemini 或 gpt-6.3-astra。GPT 需要网关支持 Files 上传和删除，以及 Responses API 的 video_read 工具。"
             },
             "image_caption_enabled": {
                 "description": "启用图片转述",
@@ -65,7 +65,7 @@
                 "description": "启用视频转述",
                 "type": "bool",
                 "default": true,
-                "hint": "允许视频按需转述与切片分析，不自动转述视频。模型不支持原生视频理解时请关闭；关闭后仍可读取已有转述缓存。"
+                "hint": "仅在工具按需查看时分析视频。使用 GPT 时，插件会向所选提供商临时上传短视频或切片，分析结束后请求删除。关闭后仍可读取已有转述缓存。"
             },
             "video_max_file_size_mb": {
                 "description": "视频处理最大文件大小(MB)",

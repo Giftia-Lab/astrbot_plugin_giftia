@@ -1,3 +1,8 @@
+## [v0.6.6] - 待定
+
+### Improvements
+- 支持gpt6.3a的原生视频理解
+
 ## [v0.6.5] - 2026-12-21
 
 ### Improvements
